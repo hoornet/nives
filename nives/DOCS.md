@@ -267,7 +267,7 @@ To answer usefully, Nives has to tell the model about your home. Each request in
 - the capabilities of your lights
 - the results of anything it looks up to answer you (device states, history)
 
-It goes to whichever provider's key you entered, and we're not in the path at all. If you'd rather none of it left your network, run a local model via Ollama in BYOK mode (see the note above about local setups).
+It goes to whichever provider's key you entered, and we're not in the path at all. With a Voice Key, the audio of what you say and the text Nives reads out go to OpenRouter, for the parts you switched on. If you'd rather none of it left your network, run a local model via Ollama in BYOK mode (see the note above about local setups).
 
 ## Troubleshooting
 
