@@ -70,7 +70,7 @@ Nives works with whatever Assist pipeline you already have: a Voice PE puck, ano
 Speech-to-text happens *before* Nives ever sees your words, and it's where most voice frustration actually starts. Engines running on your own box are excellent at English on decent hardware, but on a small machine they struggle with names (poor "Nives" comes back as *News*, *Knives* or *Nieves*) and with languages other than English. Two things help:
 
 - **Nives answers to its own name even when the microphone mangles it.** A request that opens with one of the common mishearings is understood as its name and answered normally, with no fuss made about it. Words in the middle of a sentence keep their ordinary meaning, so adding knives to the shopping list is still about knives.
-- **Or you can let Nives do the listening.** With your own OpenRouter key, switch **Transcription** on in the add-on's settings and restart. A couple of minutes later Nives appears as a **Speech-to-text** choice under Settings → Voice assistants, transcribing on the same key your conversations already use. Listening is inexpensive next to thinking: a spoken command costs a small fraction of the reply it produces. Your pipeline's language is passed along, so a short command in your own language is understood rather than guessed at.
+- **Or you can let Nives do the listening.** Switch **Transcription** on in the add-on's settings and restart. It runs on an OpenRouter key: your own API key if that is your provider, or a separate **Voice Key** if you chat through another one. A couple of minutes later Nives appears as a **Speech-to-text** choice under Settings → Voice assistants, transcribing what you say. Listening is inexpensive next to thinking: a spoken command costs a small fraction of the reply it produces. Your pipeline's language is passed along, so a short command in your own language is understood rather than guessed at.
 
 > **What that second one changes about your privacy, stated plainly.** With Transcription off, only your written request and your home's device list leave the house. With it on, the audio of what you say is sent to be transcribed as well. That is exactly why it stays off until you choose it. Turn it back off and Nives steps out of the Speech-to-text list on its own within a couple of minutes, handing your pipeline back to whichever engine it used before.
 
@@ -91,7 +91,7 @@ Two services share that container:
 
 Nives needs a language model to do the thinking, and it runs on **your own** provider key: Anthropic, OpenAI, OpenRouter, Mistral, or a local Ollama endpoint, picked in the add-on's **Configuration** tab. Nothing to buy from us, ever. Not sure where to start? An OpenRouter key with Claude Haiku 5.5, the default there, is what we'd pick: it is good at running a home and inexpensive.
 
-> **Nives Cloud ends on 1 December 2026.** A Cloud key keeps working until then. From that day the add-on uses your own-key settings by itself, and if no key is set, Home Assistant shows a notification saying what to add. Your memories, automations and settings stay as they are.
+> **Nives Cloud closed on 1 December 2026.** If you used it, add your own key in the add-on's Configuration; Home Assistant shows a notification if none is set. Your memories, automations and settings stay as they are.
 
 A few honest notes so it goes smoothly:
 

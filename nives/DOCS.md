@@ -32,18 +32,13 @@ Nives bundles two services in one add-on:
 
 ---
 
-## Nives Cloud ends on 1 December 2026
-
-Nives Cloud ends on 1 December 2026. Until then, a Nives Cloud key keeps working as before. From that day the add-on uses your own-key settings by itself, even if **LLM Mode** still says `cloud`, so there is nothing to do on the day. If it is running at the time, it restarts itself just after midnight (UTC) to make the switch. Add your own key before then by following [Setup](#setup) below; your memories, automations and settings stay as they are. If no key is set by then, Home Assistant shows a notification saying what to add and where.
-
----
-
 ## Voice and transcription (optional)
 
-Nives can speak and listen for your Assist pipeline. Both work with your own OpenRouter key (**LLM Mode** `byok`, **Provider** `openrouter`). You'll find both settings in the add-on's Configuration tab.
+Nives can speak and listen for your Assist pipeline. Both run on your own OpenRouter key. With **Provider** `openrouter` that is your **API Key**, and there is nothing more to set. With any other provider, paste an OpenRouter key into **Voice Key**: Nives then speaks and listens with it, while your conversations keep using the provider you chose. You'll find the settings in the add-on's Configuration tab, under **Voice and transcription**.
 
 | Option | Description |
 |--------|-------------|
+| Voice Key | An OpenRouter key for voice and transcription. Only needed when **Provider** is not `openrouter`. When set, it is used instead of your API Key |
 | Transcription | Off by default. Turn it on to let Nives do the listening too (see below) |
 | Voice | Leave it on `off` to keep the voice your Assist pipeline already uses, which is right for English and most languages. Pick a voice only when Nives offers a better one for your language (today: Slovene; see below) |
 
@@ -62,7 +57,7 @@ appears as a **Text-to-speech** choice in your Assist pipeline (Settings → Voi
 assistants), speaking in a voice native to that language rather than a foreign
 one sounding out the words. (In a hurry? Reloading the Nives integration under
 Settings → Devices & services makes it appear at once.) Speaking is paid from
-the same key as your conversations, and costs a fraction of a cent per reply.
+your OpenRouter key, and costs a fraction of a cent per reply.
 
 Three voices are available today, all Slovene:
 
@@ -104,8 +99,8 @@ especially — and with languages other than English.
 
 Turn **Transcription** on and restart the add-on. Within a couple of minutes
 Nives appears as a **Speech-to-text** choice in your Assist pipeline (Settings →
-Voice assistants), using high-quality transcription paid from the same key as
-your conversations. (In a hurry? Reloading the Nives integration under
+Voice assistants), using high-quality transcription paid from your
+OpenRouter key. (In a hurry? Reloading the Nives integration under
 Settings → Devices & services makes it appear at once.) Listening is
 inexpensive next to thinking: a typical spoken command costs a small fraction of
 the reply it produces. Nives is told which language your pipeline speaks, so
@@ -125,9 +120,9 @@ than the sound.
 
 ---
 
-## BYOK Mode (Bring Your Own Key)
+## Bring Your Own Key (BYOK)
 
-Use your own API key from any supported provider. Your data goes directly to the provider, with no middleman.
+Nives runs on your own API key from any supported provider. Your data goes directly to the provider, with no middleman.
 
 Two things to get right, and chat will fail if either is wrong:
 
@@ -140,7 +135,6 @@ Going deep on local or Ollama setups? The open-source [home-mind](https://github
 
 1. Get an API key from your chosen provider (Anthropic, OpenAI, OpenRouter, Mistral, or Ollama)
 2. In the add-on Configuration tab:
-   - Set **LLM Mode** to `byok`
    - Set **Provider** to your chosen provider
    - Paste your **API Key**
    - Set a **Model** — optional for Anthropic, OpenAI, OpenRouter and Mistral (each has a sensible default; on OpenRouter it is Claude Haiku 5.5); **required for Ollama**, where you must enter the model you pulled (e.g. `qwen3:8b`)
@@ -152,7 +146,6 @@ If no API key is set for the selected provider (Ollama needs none), the add-on d
 
 | Option | Description |
 |--------|-------------|
-| LLM Mode | Set to `byok`. From 1 December 2026 these settings are used even if it still says `cloud` |
 | Provider | `anthropic`, `openai`, `openrouter`, `mistral`, or `ollama` |
 | API Key | Your provider API key |
 | Model | Model ID. Optional for Anthropic / OpenAI / OpenRouter / Mistral; **required for Ollama** |

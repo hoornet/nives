@@ -6,7 +6,7 @@
 # notification saying what to add instead, then wait without exiting so s6 has
 # nothing to restart. Saving a key and restarting the add-on starts a fresh
 # container, where options-to-env.sh runs again; once the server is running it
-# dismisses this notification itself (jobs/cloud-closing-notice.ts).
+# dismisses this notification itself (jobs/startup-notices.ts).
 #
 # The add-on has no `watchdog:` in config.yaml, so the Supervisor does not
 # health-check port 3100 and leaves a waiting add-on alone.
@@ -31,10 +31,10 @@ if [ -n "${NIVES_NEEDS_KEY:-}" ]; then
 
 1. Get a key from your provider: [OpenRouter](https://openrouter.ai/keys), [Anthropic](https://console.anthropic.com), [OpenAI](https://platform.openai.com/api-keys) or [Mistral](https://console.mistral.ai).
 2. Go to Settings → Apps → Nives → Configuration (called Add-ons in older Home Assistant versions).
-3. Set **Provider** to the one your key is from and paste the key into **API Key**. If **LLM Mode** says \`cloud\`, set it to \`byok\`.
+3. Set **Provider** to the one your key is from and paste the key into **API Key**.
 4. Save, and restart the add-on.
 
-Your memories and settings stay as they are."
+Nives Cloud closed on 1 December 2026, so Nives now always runs on your own key. Your memories and settings stay as they are."
         PAYLOAD=$(jq -n \
             --arg id "nives_needs_key" \
             --arg title "Nives needs an API key" \

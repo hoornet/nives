@@ -39,14 +39,14 @@ chmod 600 /data/.api_token /data/.shodh_key 2>/dev/null || true
 
 API_TOKEN=$(cat /data/.api_token)
 
-# Read options (nested cloud/byok structure)
+# Read options. The "cloud" group holds voice and transcription; it keeps that
+# name because the Supervisor would drop the settings under a new one.
 # Keys, model and URL are typed or pasted into the configuration form, where a
 # stray space is easy to miss and makes every request fail; trim them.
 TRIM='| sub("^\\s+"; "") | sub("\\s+$"; "")'
-LLM_MODE=$(jq -r '.llm_mode // "byok"' "$OPTIONS")
-PROXY_KEY=$(jq -r "(.cloud.api_key // \"\") $TRIM" "$OPTIONS")
-CLOUD_TRANSCRIPTION=$(jq -r '.cloud.transcription // false' "$OPTIONS")
-CLOUD_VOICE=$(jq -r '.cloud.voice // "off"' "$OPTIONS")
+VOICE_KEY_OPTION=$(jq -r "(.cloud.voice_key // \"\") $TRIM" "$OPTIONS")
+TRANSCRIPTION=$(jq -r '.cloud.transcription // false' "$OPTIONS")
+VOICE_CHOICE=$(jq -r '.cloud.voice // "off"' "$OPTIONS")
 LLM_PROVIDER=$(jq -r "(.byok.provider // \"openrouter\") $TRIM" "$OPTIONS")
 LLM_API_KEY=$(jq -r "(.byok.api_key // \"\") $TRIM" "$OPTIONS")
 LLM_MODEL=$(jq -r "(.byok.model // \"\") $TRIM" "$OPTIONS")
@@ -61,166 +61,129 @@ LAYOUT_DOMAINS=$(jq -r '.layout_domains // ""' "$OPTIONS")
 LOG_LEVEL=$(jq -r '.log_level // "info"' "$OPTIONS")
 
 # --- LLM configuration ---
-# Nives Cloud closes on 1 December 2026 (UTC) and its keys stop working that
-# day. Cloud mode is used only while all three hold: LLM Mode is "cloud", a
-# Cloud key is set, and the day is before 1 December. Otherwise a saved "cloud"
-# falls through to the own-key (byok) settings, so nobody has to be at their
-# Home Assistant on the day for Nives to keep working.
-#
-# NIVES_TODAY (YYYYMMDD) exists only so tests can pick the day.
-TODAY="${NIVES_TODAY:-$(date -u +%Y%m%d)}"
-USE_CLOUD=false
-if [ "$LLM_MODE" = "cloud" ]; then
-    if [ -z "$PROXY_KEY" ]; then
-        echo "[init] LLM Mode is cloud but no Nives Cloud key is set, so Nives uses your own-key (byok) settings. You can set LLM Mode to byok."
-    elif [ "$TODAY" -lt 20261201 ]; then
-        USE_CLOUD=true
-    else
-        echo "[init] Nives Cloud has ended (1 December 2026), so Nives uses your own-key (byok) settings. You can set LLM Mode to byok."
-    fi
+# The user provides their own API key
+write_env "LLM_PROVIDER" "$LLM_PROVIDER"
+
+case "$LLM_PROVIDER" in
+    anthropic)
+        write_env "ANTHROPIC_API_KEY" "$LLM_API_KEY"
+        ;;
+    openai)
+        write_env "OPENAI_API_KEY" "$LLM_API_KEY"
+        [ -n "$LLM_BASE_URL" ] && write_env "OPENAI_BASE_URL" "$LLM_BASE_URL"
+        ;;
+    openrouter)
+        # OpenRouter is OpenAI-compatible — rewrite provider to openai
+        write_env "LLM_PROVIDER" "openai"
+        write_env "OPENAI_API_KEY" "$LLM_API_KEY"
+        write_env "OPENAI_BASE_URL" "https://openrouter.ai/api/v1"
+        ;;
+    mistral)
+        # Mistral's API is OpenAI-compatible — rewrite provider to openai, like
+        # OpenRouter. The base URL may be overridden for another Mistral
+        # endpoint. Name it in the log when it is: one left over from a previous
+        # provider (Ollama needs one) would otherwise take the requests unnoticed.
+        write_env "LLM_PROVIDER" "openai"
+        write_env "OPENAI_API_KEY" "$LLM_API_KEY"
+        write_env "OPENAI_BASE_URL" "${LLM_BASE_URL:-https://api.mistral.ai/v1}"
+        if [ -n "$LLM_BASE_URL" ]; then
+            # A user:password@ part or a query string can carry a credential,
+            # and this log gets pasted into bug reports.
+            shown=$(printf '%s' "${LLM_BASE_URL%%\?*}" | sed -E 's#^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]*@#\1#')
+            echo "[init] Mistral: using the API Base URL from the configuration (${shown})"
+        fi
+        ;;
+    ollama)
+        write_env "OLLAMA_BASE_URL" "${LLM_BASE_URL:-http://homeassistant:11434/v1}"
+        ;;
+esac
+
+# Model, with a per-provider default when the user leaves it blank.
+# Only OpenRouter used to get a default; every other provider fell through to
+# the server's own built-in default, which is an Anthropic model id. Pointing
+# that at OpenAI or Ollama gets a "model not found" error that reads like the
+# add-on is broken rather than like a missing setting.
+# Anthropic's API names a model claude-haiku-5-5; OpenRouter names the same
+# model anthropic/claude-haiku-5.5, and that is the example people copy.
+# Sent to Anthropic it fails every request with "model not found", so turn
+# an OpenRouter-style Anthropic id into Anthropic's own and say so.
+if [ "$LLM_PROVIDER" = "anthropic" ] && [ "${LLM_MODEL#anthropic/}" != "$LLM_MODEL" ]; then
+    converted=$(printf '%s' "${LLM_MODEL#anthropic/}" | tr '.' '-')
+    echo "[init] Model '${LLM_MODEL}' is how OpenRouter names it; with an Anthropic key using '${converted}'"
+    LLM_MODEL="$converted"
 fi
 
-# The server needs to know the saved mode itself, not just its consequences:
-# while it says "cloud" the server posts the Nives Cloud closing notice, which
-# after 1 December explains the switch. So "cloud" is written even when the
-# own-key settings are in use.
-write_env "LLM_MODE" "$LLM_MODE"
-if [ "$USE_CLOUD" = "true" ]; then
-    # Cloud mode: a Nives Cloud key, running on the standard preset until the
-    # closing day. Since 2.10.0 nothing is fetched from the Nives Cloud site:
-    # that call sent the key there on every start, and the domain outlives the
-    # service.
-    write_env "LLM_PROVIDER" "openai"
-    write_env "OPENAI_API_KEY" "$PROXY_KEY"
-    write_env "OPENAI_BASE_URL" "https://openrouter.ai/api/v1"
-    write_env "LLM_MODEL" "@preset/nives-standard"
-    # The cloud-switch service restarts the add-on on this day if it is still
-    # running, so the switch does not wait for the next start.
-    write_env "NIVES_CLOUD_ENDS" "2026-12-01"
-    echo "[init] Nives Cloud closes on 1 December 2026. From that day Nives uses your own-key (byok)"
-    echo "[init]   settings by itself; add your own key there before then."
+if [ -n "$LLM_MODEL" ]; then
+    write_env "LLM_MODEL" "$LLM_MODEL"
 else
-    # BYOK mode: user provides their own API key
-    write_env "LLM_PROVIDER" "$LLM_PROVIDER"
-
     case "$LLM_PROVIDER" in
-        anthropic)
-            write_env "ANTHROPIC_API_KEY" "$LLM_API_KEY"
+        openrouter)
+            write_env "LLM_MODEL" "anthropic/claude-haiku-5.5"
+            echo "[init] No model set — defaulting to anthropic/claude-haiku-5.5"
             ;;
         openai)
-            write_env "OPENAI_API_KEY" "$LLM_API_KEY"
-            [ -n "$LLM_BASE_URL" ] && write_env "OPENAI_BASE_URL" "$LLM_BASE_URL"
-            ;;
-        openrouter)
-            # OpenRouter is OpenAI-compatible — rewrite provider to openai
-            write_env "LLM_PROVIDER" "openai"
-            write_env "OPENAI_API_KEY" "$LLM_API_KEY"
-            write_env "OPENAI_BASE_URL" "https://openrouter.ai/api/v1"
+            write_env "LLM_MODEL" "gpt-5-mini"
+            echo "[init] No model set — defaulting to gpt-5-mini"
             ;;
         mistral)
-            # Mistral's API is OpenAI-compatible — rewrite provider to openai, like
-            # OpenRouter. The base URL may be overridden for another Mistral
-            # endpoint. Name it in the log when it is: one left over from a previous
-            # provider (Ollama needs one) would otherwise take the requests unnoticed.
-            write_env "LLM_PROVIDER" "openai"
-            write_env "OPENAI_API_KEY" "$LLM_API_KEY"
-            write_env "OPENAI_BASE_URL" "${LLM_BASE_URL:-https://api.mistral.ai/v1}"
-            if [ -n "$LLM_BASE_URL" ]; then
-                # A user:password@ part or a query string can carry a credential,
-                # and this log gets pasted into bug reports.
-                shown=$(printf '%s' "${LLM_BASE_URL%%\?*}" | sed -E 's#^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]*@#\1#')
-                echo "[init] Mistral: using the API Base URL from the configuration (${shown})"
-            fi
+            write_env "LLM_MODEL" "mistral-small-latest"
+            echo "[init] No model set — defaulting to mistral-small-latest"
             ;;
         ollama)
-            write_env "OLLAMA_BASE_URL" "${LLM_BASE_URL:-http://homeassistant:11434/v1}"
+            echo "[init] WARNING: Ollama has no default model. Set 'Model' in the add-on"
+            echo "[init]          configuration to the name you pulled (e.g. qwen3:8b),"
+            echo "[init]          otherwise chat will fail with a model-not-found error."
+            ;;
+        anthropic)
+            write_env "LLM_MODEL" "claude-haiku-5-5"
+            echo "[init] No model set — defaulting to claude-haiku-5-5"
             ;;
     esac
+fi
 
-    # Model, with a per-provider default when the user leaves it blank.
-    # Only OpenRouter used to get a default; every other provider fell through to
-    # the server's own built-in default, which is an Anthropic model id. Pointing
-    # that at OpenAI or Ollama gets a "model not found" error that reads like the
-    # add-on is broken rather than like a missing setting.
-    # Anthropic's API names a model claude-haiku-5-5; OpenRouter names the same
-    # model anthropic/claude-haiku-5.5, and that is the example people copy.
-    # Sent to Anthropic it fails every request with "model not found", so turn
-    # an OpenRouter-style Anthropic id into Anthropic's own and say so.
-    if [ "$LLM_PROVIDER" = "anthropic" ] && [ "${LLM_MODEL#anthropic/}" != "$LLM_MODEL" ]; then
-        converted=$(printf '%s' "${LLM_MODEL#anthropic/}" | tr '.' '-')
-        echo "[init] Model '${LLM_MODEL}' is how OpenRouter names it; with an Anthropic key using '${converted}'"
-        LLM_MODEL="$converted"
-    fi
-
-    if [ -n "$LLM_MODEL" ]; then
-        write_env "LLM_MODEL" "$LLM_MODEL"
-    else
-        case "$LLM_PROVIDER" in
-            openrouter)
-                write_env "LLM_MODEL" "anthropic/claude-haiku-5.5"
-                echo "[init] No model set — defaulting to anthropic/claude-haiku-5.5"
-                ;;
-            openai)
-                write_env "LLM_MODEL" "gpt-5-mini"
-                echo "[init] No model set — defaulting to gpt-5-mini"
-                ;;
-            mistral)
-                write_env "LLM_MODEL" "mistral-small-latest"
-                echo "[init] No model set — defaulting to mistral-small-latest"
-                ;;
-            ollama)
-                echo "[init] WARNING: Ollama has no default model. Set 'Model' in the add-on"
-                echo "[init]          configuration to the name you pulled (e.g. qwen3:8b),"
-                echo "[init]          otherwise chat will fail with a model-not-found error."
-                ;;
-            anthropic)
-                write_env "LLM_MODEL" "claude-haiku-5-5"
-                echo "[init] No model set — defaulting to claude-haiku-5-5"
-                ;;
-        esac
-    fi
-
-    # No key for a provider that needs one. The server would fail its config
-    # check and s6 would restart it every few seconds, with nothing shown in
-    # Home Assistant. NIVES_NEEDS_KEY tells the nives-server service to post a
-    # notification and wait instead. Ollama runs without a key.
-    if [ -z "$LLM_API_KEY" ]; then
-        case "$LLM_PROVIDER" in
-            anthropic|openai|openrouter|mistral)
-                write_env "NIVES_NEEDS_KEY" "$LLM_PROVIDER"
-                echo "[init] No API key is set for Provider '${LLM_PROVIDER}', so the Nives server will not start."
-                echo "[init]   Add one under API Key in the add-on's Configuration, save, and restart the add-on."
-                ;;
-        esac
-    fi
+# No key for a provider that needs one. The server would fail its config
+# check and s6 would restart it every few seconds, with nothing shown in
+# Home Assistant. NIVES_NEEDS_KEY tells the nives-server service to post a
+# notification and wait instead. Ollama runs without a key.
+if [ -z "$LLM_API_KEY" ]; then
+    case "$LLM_PROVIDER" in
+        anthropic|openai|openrouter|mistral)
+            write_env "NIVES_NEEDS_KEY" "$LLM_PROVIDER"
+            echo "[init] No API key is set for Provider '${LLM_PROVIDER}', so the Nives server will not start."
+            echo "[init]   Add one under API Key in the add-on's Configuration, save, and restart the add-on."
+            ;;
+    esac
 fi
 
 # --- Optional voice and transcription (opt-in, default off) ---
-# Both run on OpenRouter's speech endpoints, so they need an OpenRouter key: a
-# Nives Cloud key while Cloud mode is in use (same rule as above), or your own
-# when Provider is openrouter. The settings keep their old place in the "cloud"
-# group so nobody's choice is lost.
+# Both run on OpenRouter's speech endpoints, so they need an OpenRouter key: the
+# Voice Key when one is set, else the chat key when Provider is openrouter. The
+# Voice Key lets any provider answer (Anthropic, Mistral, a local Ollama) while
+# Nives still speaks and listens.
 VOICE_KEY=""
-if [ "$USE_CLOUD" = "true" ]; then
-    VOICE_KEY="$PROXY_KEY"
-elif [ "$LLM_PROVIDER" = "openrouter" ]; then
+VOICE_KEY_SOURCE=""
+if [ -n "$VOICE_KEY_OPTION" ]; then
+    VOICE_KEY="$VOICE_KEY_OPTION"
+    VOICE_KEY_SOURCE="Voice Key"
+elif [ "$LLM_PROVIDER" = "openrouter" ] && [ -n "$LLM_API_KEY" ]; then
     VOICE_KEY="$LLM_API_KEY"
+    VOICE_KEY_SOURCE="API Key"
 fi
-if [ -z "$VOICE_KEY" ] && { [ "$CLOUD_TRANSCRIPTION" = "true" ] || [ "$CLOUD_VOICE" != "off" ]; }; then
-    echo "[init] Voice and transcription need an OpenRouter key (Provider: openrouter); leaving them off"
+if [ -z "$VOICE_KEY" ] && { [ "$TRANSCRIPTION" = "true" ] || [ "$VOICE_CHOICE" != "off" ]; }; then
+    echo "[init] Voice and transcription need an OpenRouter key: set Voice Key, or Provider openrouter with its API Key. Leaving them off."
 fi
 
 # Listening is billed to the key like chat, so it stays off until the user asks
 # for it. When off we write nothing: the server's default STT_PROVIDER is "none"
 # and /api/stt answers 501, which is what tells the integration not to offer a
-# speech-to-text entity at all. MAI-Transcribe 2 is the model Nives Cloud served
-# to every install; for Slovene it heard far better than Whisper (2026-09).
-if [ "$CLOUD_TRANSCRIPTION" = "true" ] && [ -n "$VOICE_KEY" ]; then
+# speech-to-text entity at all. For Slovene, MAI-Transcribe 2 heard
+# far better than Whisper (2026-09).
+if [ "$TRANSCRIPTION" = "true" ] && [ -n "$VOICE_KEY" ]; then
     write_env "STT_PROVIDER" "openai"
     write_env "STT_API_KEY" "$VOICE_KEY"
     write_env "STT_BASE_URL" "https://openrouter.ai/api/v1"
     write_env "STT_MODEL" "microsoft/mai-transcribe-2"
-    echo "[init] transcription: on (microsoft/mai-transcribe-2)"
+    echo "[init] transcription: on (microsoft/mai-transcribe-2, paid from the ${VOICE_KEY_SOURCE})"
 fi
 
 # Speaking is billed to the key too, so it stays off until the user picks a
@@ -233,7 +196,7 @@ fi
 # for every pipeline, and the language also has to reach the model: Slovene
 # inflects the first person for the speaker's gender, so a female voice saying
 # "Ugasnil sem" is wrong in a way no listener will forgive.
-if [ "$CLOUD_VOICE" != "off" ] && [ -n "$VOICE_KEY" ]; then
+if [ "$VOICE_CHOICE" != "off" ] && [ -n "$VOICE_KEY" ]; then
     # Gender travels with the voice on purpose: the voice decides, not the
     # persona, because the user hears the voice. The model travels with it too,
     # since a voice name only means something to its own model. Petra and Rok
@@ -245,7 +208,7 @@ if [ "$CLOUD_VOICE" != "off" ] && [ -n "$VOICE_KEY" ]; then
     # male premium voice yet. It costs about twice the standard voices per
     # reply, still a fraction of a cent. The server decides per model whether
     # numbers and initialisms are spelled out for the voice.
-    case "$CLOUD_VOICE" in
+    case "$VOICE_CHOICE" in
         slovene_female)         TTS_MODEL_ID="microsoft/mai-voice-2.1"; TTS_VOICE_ID="sl-SI-PetraNeural"; TTS_LANG="sl"; TTS_GENDER="female" ;;
         slovene_male)           TTS_MODEL_ID="microsoft/mai-voice-2.1"; TTS_VOICE_ID="sl-SI-RokNeural";   TTS_LANG="sl"; TTS_GENDER="male" ;;
         slovene_female_premium) TTS_MODEL_ID="elevenlabs/eleven-v4";    TTS_VOICE_ID="jessica";           TTS_LANG="sl"; TTS_GENDER="female" ;;
@@ -259,9 +222,9 @@ if [ "$CLOUD_VOICE" != "off" ] && [ -n "$VOICE_KEY" ]; then
         write_env "TTS_VOICE" "$TTS_VOICE_ID"
         write_env "TTS_LANGUAGE" "$TTS_LANG"
         write_env "TTS_VOICE_GENDER" "$TTS_GENDER"
-        echo "[init] voice: on (${CLOUD_VOICE}, ${TTS_GENDER}, ${TTS_MODEL_ID})"
+        echo "[init] voice: on (${VOICE_CHOICE}, ${TTS_GENDER}, ${TTS_MODEL_ID}, paid from the ${VOICE_KEY_SOURCE})"
     else
-        echo "[init] voice: unknown choice '${CLOUD_VOICE}', staying silent"
+        echo "[init] voice: unknown choice '${VOICE_CHOICE}', staying silent"
     fi
 fi
 
@@ -351,12 +314,4 @@ write_env "LOG_LEVEL" "$LOG_LEVEL"
 [ -n "$TOOLS_FROM_EXPOSED" ] && write_env "TOOLS_FROM_EXPOSED" "$TOOLS_FROM_EXPOSED"
 [ -n "$LAYOUT_DOMAINS" ] && write_env "LAYOUT_DOMAINS" "$LAYOUT_DOMAINS"
 
-# What is actually in use, which after 1 December can differ from what is saved.
-if [ "$USE_CLOUD" = "true" ]; then
-    EFFECTIVE="mode=cloud, provider=Nives Cloud key"
-elif [ "$LLM_MODE" = "byok" ]; then
-    EFFECTIVE="mode=byok, provider=${LLM_PROVIDER}"
-else
-    EFFECTIVE="mode=byok (saved: ${LLM_MODE}), provider=${LLM_PROVIDER}"
-fi
-echo "[init] Environment configured (${EFFECTIVE}, max_output_tokens=${MAX_OUTPUT_TOKENS:-default}, reasoning_effort=${REASONING_EFFORT:-default})"
+echo "[init] Environment configured (provider=${LLM_PROVIDER}, max_output_tokens=${MAX_OUTPUT_TOKENS:-default}, reasoning_effort=${REASONING_EFFORT:-default})"

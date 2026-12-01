@@ -23,7 +23,7 @@ import { createRouter } from "./api/routes.js";
 import { createSttService } from "./stt/stt-service.js";
 import { createTtsService } from "./tts/tts-service.js";
 import { MemoryCleanupJob } from "./jobs/memory-cleanup.js";
-import { scheduleCloudClosingNotice } from "./jobs/cloud-closing-notice.js";
+import { scheduleClearStartupNotices } from "./jobs/startup-notices.js";
 import { scheduleNothingExposedNotice } from "./jobs/nothing-exposed-notice.js";
 
 // Load configuration
@@ -205,9 +205,9 @@ Ready to accept requests at http://localhost:${config.port}
 const cleanupJob = new MemoryCleanupJob(memory, conversations, config.memoryCleanupIntervalHours);
 cleanupJob.start();
 
-// Nives Cloud closes on 2026-12-01: tell a Cloud-mode install how to switch
-// to its own key, and clear the old balance notifications in every mode.
-const cancelCloudNotice = scheduleCloudClosingNotice(ha, config.llmMode);
+// Clear the no-key notice, now that the server runs, and notices left by
+// earlier versions.
+const cancelClearNotices = scheduleClearStartupNotices(ha);
 
 // With the tools bounded, a home that exposes nothing gives the assistant
 // nothing to reach; tell the user why rather than leave Nives looking broken.
@@ -219,7 +219,7 @@ const cancelExposureNotice = config.toolsFromExposed
 process.on("SIGTERM", () => {
   console.log("Shutting down...");
   cleanupJob.stop();
-  cancelCloudNotice();
+  cancelClearNotices();
   cancelExposureNotice();
   conversations.close();
   memory.close();
@@ -229,7 +229,7 @@ process.on("SIGTERM", () => {
 process.on("SIGINT", () => {
   console.log("Shutting down...");
   cleanupJob.stop();
-  cancelCloudNotice();
+  cancelClearNotices();
   cancelExposureNotice();
   conversations.close();
   memory.close();
