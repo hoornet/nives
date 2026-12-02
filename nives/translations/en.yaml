@@ -11,7 +11,8 @@ configuration:
           Only for voice and transcription, and only needed when Provider below
           is not "openrouter". Paste an OpenRouter key here and Nives speaks and
           listens with it, while your conversations keep using the key under
-          Bring Your Own Key. Leave it empty with Provider "openrouter", unless
+          Bring Your Own Key. OpenRouter keys start with "sk-or-"; any other key
+          here is not used. Leave it empty with Provider "openrouter", unless
           you want voice paid from a different key.
       transcription:
         name: Transcription (let Nives do the listening)

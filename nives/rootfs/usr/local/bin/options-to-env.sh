@@ -160,8 +160,16 @@ fi
 # Voice Key when one is set, else the chat key when Provider is openrouter. The
 # Voice Key lets any provider answer (Anthropic, Mistral, a local Ollama) while
 # Nives still speaks and listens.
+#
+# A Voice Key that is not an OpenRouter key (they start with "sk-or-") is not
+# used: it would fail anyway, and sending it would hand another provider's key
+# to OpenRouter. The easy mistake is pasting the Anthropic key twice.
 VOICE_KEY=""
 VOICE_KEY_SOURCE=""
+if [ -n "$VOICE_KEY_OPTION" ] && [ "${VOICE_KEY_OPTION#sk-or-}" = "$VOICE_KEY_OPTION" ]; then
+    echo "[init] Voice Key is not an OpenRouter key (those start with sk-or-), so it is not used. Paste an OpenRouter key there for voice and transcription."
+    VOICE_KEY_OPTION=""
+fi
 if [ -n "$VOICE_KEY_OPTION" ]; then
     VOICE_KEY="$VOICE_KEY_OPTION"
     VOICE_KEY_SOURCE="Voice Key"

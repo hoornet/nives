@@ -2,7 +2,7 @@
 
 ## 2.12.0
 
-- **Nives can speak and listen whichever provider you chat with.** Voice and transcription run on an OpenRouter key, and until now they worked only with **Provider** set to `openrouter`. Now you can paste an OpenRouter key into the new **Voice Key** setting and keep Anthropic, OpenAI, Mistral or a local Ollama model for the conversation. If you already use OpenRouter, leave it empty and nothing changes. The add-on's log says which key voice is paid from.
+- **Nives can speak and listen whichever provider you chat with.** Voice and transcription run on an OpenRouter key, and until now they worked only with **Provider** set to `openrouter`. Now you can paste an OpenRouter key into the new **Voice Key** setting and keep Anthropic, OpenAI, Mistral or a local Ollama model for the conversation. If you already use OpenRouter, leave it empty and nothing changes. The add-on's log says which key voice is paid from. A key from another provider pasted there by mistake is not used and not sent anywhere; the log says so.
 - **Nives Cloud closed on 1 December 2026, so its settings are gone.** **LLM Mode** and the Cloud key are removed from the configuration; Nives always runs on your own key. Your voice and transcription choices, memories, automations and other settings stay as they are. If no key is set, Home Assistant shows the "Nives needs an API key" notification, as before.
 - The libraries Nives uses to reach Home Assistant and the model providers are updated.
 - Home Assistant will ask for one restart, as with every update. Server 0.21.0.

@@ -38,7 +38,7 @@ Nives can speak and listen for your Assist pipeline. Both run on your own OpenRo
 
 | Option | Description |
 |--------|-------------|
-| Voice Key | An OpenRouter key for voice and transcription. Only needed when **Provider** is not `openrouter`. When set, it is used instead of your API Key |
+| Voice Key | An OpenRouter key for voice and transcription (it starts with `sk-or-`). Only needed when **Provider** is not `openrouter`. When set, it is used instead of your API Key |
 | Transcription | Off by default. Turn it on to let Nives do the listening too (see below) |
 | Voice | Leave it on `off` to keep the voice your Assist pipeline already uses, which is right for English and most languages. Pick a voice only when Nives offers a better one for your language (today: Slovene; see below) |
 

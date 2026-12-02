@@ -63,7 +63,7 @@ HA Core
 ### Keys
 
 - **Chat** runs on the user's own Anthropic/OpenAI/OpenRouter/Mistral/Ollama credentials (the `byok` option group). Direct API calls, no proxy involved.
-- **Voice and transcription** run on the `voice_key` option when set, else on `byok.api_key` when Provider is `openrouter`. The startup log says which one is used.
+- **Voice and transcription** run on the `voice_key` option when set, else on `byok.api_key` when Provider is `openrouter`. The startup log says which one is used. A `voice_key` that does not start with `sk-or-` is ignored with a log line (falling back as if empty), so another provider's key is never sent to the speech endpoints.
 - The `cloud` option group now holds only `voice_key`, `transcription` and `voice`. Keep its name: the Supervisor drops option keys missing from the schema, so renaming or moving the group would silently lose users' voice settings. `llm_mode` and `cloud.api_key` were removed in 2.12.0 and are dropped the same way. Do not reuse the name `cloud.api_key`: an old Cloud key saved there may still be in a user's stored options.
 
 ### No API key: `nives_needs_key`
