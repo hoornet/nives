@@ -1,5 +1,5 @@
 name: "Nives"
-version: "2.11.0"
+version: "2.12.0"
 slug: "nives"
 description: "AI assistant with cognitive memory for Home Assistant"
 url: "https://github.com/hoornet/nives"
@@ -24,9 +24,8 @@ ports:
 memory: 768
 panel_icon: "mdi:brain"
 options:
-  llm_mode: "byok"
   cloud:
-    api_key: ""
+    voice_key: ""
     transcription: false
     voice: "off"
   byok:
@@ -37,11 +36,14 @@ options:
   custom_prompt: ""
   log_level: "info"
 schema:
-  llm_mode: "list(cloud|byok)"
+  # Voice and transcription. The group keeps its old name: the Supervisor drops
+  # option keys that are not in the schema, so renaming it would lose everyone's
+  # voice settings.
   cloud:
-    # password: masked in the Configuration tab (eye icon to reveal), so a
+    # An OpenRouter key for voice and transcription, when the key under "byok"
+    # is for another provider. password: masked in the Configuration tab (eye icon to reveal), so a
     # screenshot of the settings doesn't show the key. Still a plain string.
-    api_key: "password?"
+    voice_key: "password?"
     transcription: "bool?"
     # The voice Nives speaks replies in, or "off" to leave speaking to whatever
     # voice the user's Assist pipeline already has (Piper, HA Cloud...). Each

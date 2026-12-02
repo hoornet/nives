@@ -166,13 +166,11 @@ LLM config:
 
 Optional: `PORT` (default 3100), `API_TOKEN` (bearer token for auth — when set, all endpoints except health require it), `HA_SKIP_TLS_VERIFY`, `MEMORY_TOKEN_LIMIT` (default 3000), `LOG_LEVEL`, `CONVERSATION_STORAGE` (`memory` | `sqlite`, default `memory`), `CONVERSATION_DB_PATH` (default `/data/conversations.db`, only used when `CONVERSATION_STORAGE=sqlite`), `CUSTOM_PROMPT` (server-level default custom system prompt), `LAYOUT_FROM_EXPOSED` (default `true`; build the room map from the entities exposed to Assist), `TOOLS_FROM_EXPOSED` (default `true`; bound `get_state` / `get_entities` / `search_entities` / `get_history` / `call_service` to the entities exposed to Assist; `false` lets them reach the whole house), `TZ` (timezone for the Docker container, default `Europe/Prague` in docker-compose; Node.js uses this for `toLocaleString()` so the LLM sees correct local time)
 
-### Nives Cloud Mode (until 2026-12-01)
+### Add-on startup
 
-Nives Cloud closes on 2026-12-01 and its keys stop working that day. `options-to-env.sh` uses cloud mode only while `llm_mode` is `cloud`, a Cloud key is set and the UTC day is before 1 December; it then sets `LLM_PROVIDER=openai` plus a base URL, the user's Cloud key and a fixed model preset. Otherwise a saved `cloud` falls through to the BYOK settings by itself; an add-on still running in Cloud mode on the day restarts itself to make the switch (the add-on's `cloud-switch` service). `LLM_MODE=cloud` is still written in that case, so the server keeps posting one Home Assistant notification explaining the switch to the user's own key (`jobs/cloud-closing-notice.ts`, which replaced the balance watch and dismisses its old notifications); its title says "has closed" from 1 December. Since 2.10.0 nothing is fetched at boot (the old config call sent the key to the Cloud site on every start). The add-on's `llm_mode` and `cloud.api_key` options are removed in a later release; `LLM_MODE` and `llmMode` can go with them.
+With no API key for the provider in use, the add-on does not start the server at all: its s6 run script posts the `nives_needs_key` notification and waits. `jobs/startup-notices.ts` dismisses `nives_needs_key`, since a running server means a key is set, along with notices left by earlier versions.
 
-With no API key for the provider in use, the add-on does not start the server at all: its s6 run script posts the `nives_needs_key` notification and waits. The same startup job dismisses `nives_needs_key`, since a running server means a key is set.
-
-Voice and transcription also run on the user's own key when Provider is `openrouter` (`options-to-env.sh`).
+Voice and transcription run on the Voice Key option when set, else on the API key when Provider is `openrouter` (`options-to-env.sh`).
 
 The forced final answer at the tool-loop cap sends `tool_choice: "none"`; a model that refuses it (Muse Ember, 2026-11) is remembered per endpoint and model and gets a plain "answer now" instruction instead (`llm/forced-answer.ts`).
 
