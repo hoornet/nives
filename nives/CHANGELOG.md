@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.12.1
+
+- If you run the Nives server on its own with Docker and reach Home Assistant over HTTPS with a self-signed certificate (`HA_SKIP_TLS_VERIFY=true`), Nives can read and control your devices again. The add-on talks to Home Assistant directly and was not affected.
+- The libraries Nives uses to reach Home Assistant and the model providers are updated.
+- Home Assistant will ask for one restart, as with every update. Server 0.21.1.
+
 ## 2.12.0
 
 - **Nives can speak and listen whichever provider you chat with.** Voice and transcription run on an OpenRouter key, and until now they worked only with **Provider** set to `openrouter`. Now you can paste an OpenRouter key into the new **Voice Key** setting and keep Anthropic, OpenAI, Mistral or a local Ollama model for the conversation. If you already use OpenRouter, leave it empty and nothing changes. The add-on's log says which key voice is paid from. A key from another provider pasted there by mistake is not used and not sent anywhere; the log says so.
