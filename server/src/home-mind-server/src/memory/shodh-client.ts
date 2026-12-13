@@ -56,12 +56,6 @@ interface ShodhMemory {
   score?: number;
 }
 
-// One-shot diagnostic flag: log the first non-empty Shodh memory we see
-// after process start, so we can inspect the full response shape in the
-// addon log without enabling debug mode. Persistent in production —
-// fires at most once per process and helps every future debug session.
-let SHODH_MEMORY_SHAPE_LOGGED = false;
-
 interface ShodhRecallResponse {
   memories: ShodhMemory[];
   count: number;
@@ -311,16 +305,6 @@ export class ShodhMemoryClient {
    * - /api/proactive_context: flat fields (content, memory_type, tags at top level)
    */
   private toFact(mem: ShodhMemory, userId: string): Fact {
-    // One-shot: print the raw memory shape on first sighting per process.
-    // Helps confirm which Hebbian fields Shodh actually returns (strength
-    // vs importance vs reinforcement_count, etc.) without shipping a
-    // debug build for every diagnostic.
-    if (!SHODH_MEMORY_SHAPE_LOGGED) {
-      SHODH_MEMORY_SHAPE_LOGGED = true;
-      console.log("[shodh-shape] first recall memory keys:", Object.keys(mem));
-      console.log("[shodh-shape] first recall memory full:", JSON.stringify(mem));
-    }
-
     // Normalize: proactive_context uses flat fields, recall uses experience wrapper
     const content = mem.experience?.content ?? mem.content ?? "";
     const tags = mem.experience?.tags ?? mem.tags ?? [];

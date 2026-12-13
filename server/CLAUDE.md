@@ -187,7 +187,7 @@ Optional bearer token auth via `API_TOKEN` env var. When set, all endpoints exce
 - **Health endpoint** (`/api/health`) is always public, even when auth is enabled
 - **Timing-safe comparison** prevents timing attacks on the token
 - **The integration's config flow** validates tokens against `/api/memory/{userId}` (not `/api/health`, since health bypasses auth)
-- **Compressed request bodies are refused with 415** (`api/json-body.ts`, `inflate: false`). `express.json()` runs before the token check, so whatever it does to a body, an unauthenticated caller can make it do; at body-parser's default that included decompressing gzip, deflate and Brotli (CVE-2026-111497 was in Node's Brotli decoder). Don't drop the option as redundant once Node is patched; `json-body.test.ts` proves the default would decode.
+- **Compressed request bodies are refused with 415** (`api/json-body.ts`, `inflate: false`). `express.json()` runs before the token check, so whatever it does to a body, an unauthenticated caller can make it do; at body-parser's default that included decompressing gzip, deflate and Brotli (CVE-2026-111497 was in Node's Brotli decoder). Don't drop the option as redundant once Node is patched; `json-body.test.ts` proves the default would decode. `mountJsonBody` puts `jsonBodyErrorHandler` right behind the parser, and it answers refused bodies itself: Express 5.3's default handler logs the whole error, and body-parser puts the raw body on it, so one malformed request would copy what the user said into the log.
 
 ## API Endpoints
 
