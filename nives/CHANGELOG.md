@@ -4,6 +4,7 @@
 
 - Nives now runs on Node.js 24.24.0, the December security release, and the libraries it uses to reach Home Assistant and the model providers are updated.
 - If a program of your own sends the Nives API a request that isn't valid JSON, it gets a short error, and the add-on's log gets one line with the reason, without the request's content.
+- The add-on's log no longer prints a complete stored memory after each start. The short line for each new fact Nives remembers stays.
 - Home Assistant will ask for one restart, as with every update. Server 0.21.2.
 
 ## 2.12.1
