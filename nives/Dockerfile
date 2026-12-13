@@ -129,7 +129,7 @@ ARG BASHIO_SHA256=d0f0c780c4badd103c00c572b1bf9645520d15a8a8070d6e3d64e35cb9f583
 # 22.23.3, built hours before 22.23.4 fixed CVE-2026-111497). Raising this
 # after a Node security release rebuilds the layer, and the build fails if
 # the mirror has not caught up yet.
-ARG NODE_MIN_VERSION=24.22.1
+ARG NODE_MIN_VERSION=24.24.0
 
 # Prevent interactive prompts
 ENV DEBIAN_FRONTEND=noninteractive

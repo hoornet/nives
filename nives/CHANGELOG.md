@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.12.2
+
+- Nives now runs on Node.js 24.24.0, the December security release, and the libraries it uses to reach Home Assistant and the model providers are updated.
+- If a program of your own sends the Nives API a request that isn't valid JSON, it gets a short error, and the add-on's log gets one line with the reason, without the request's content.
+- Home Assistant will ask for one restart, as with every update. Server 0.21.2.
+
 ## 2.12.1
 
 - If you run the Nives server on its own with Docker and reach Home Assistant over HTTPS with a self-signed certificate (`HA_SKIP_TLS_VERIFY=true`), Nives can read and control your devices again. The add-on talks to Home Assistant directly and was not affected.

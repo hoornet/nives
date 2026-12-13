@@ -5,7 +5,7 @@ import { createRequire } from "module";
 import path from "node:path";
 import { loadConfig } from "./config.js";
 import { createAuthMiddleware } from "./api/auth.js";
-import { JSON_BODY_OPTIONS } from "./api/json-body.js";
+import { mountJsonBody } from "./api/json-body.js";
 
 // Read version from package.json
 const require = createRequire(import.meta.url);
@@ -132,7 +132,7 @@ if (config.corsOrigins) {
 }
 
 // Size limit and the refusal of compressed bodies: see api/json-body.ts.
-app.use(express.json(JSON_BODY_OPTIONS));
+mountJsonBody(app);
 
 // API token auth (only when API_TOKEN is configured)
 const authMiddleware = createAuthMiddleware(config.apiToken);
