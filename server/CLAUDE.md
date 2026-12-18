@@ -46,7 +46,7 @@ With the client bounded, `get_state` and `get_history` refuse an unexposed entit
 
 ### Request Flow (IChatEngine.chat)
 
-1. Load user's facts from Shodh via semantic search (query = current message)
+1. Load the user's facts from Shodh by tag, as many as fit `MEMORY_TOKEN_LIMIT`. The message itself never goes to Shodh, whose contextual endpoints can store what they are given
 2. Refresh DeviceScanner + TopologyScanner if stale (both run in parallel via `Promise.all`)
 3. Build system prompt: static part (cached via `cache_control: ephemeral` for Anthropic, plain string for OpenAI) + dynamic part (facts + datetime + home layout + device cheat sheet)
 3. Load conversation history from `IConversationStore` (keyed by conversationId)
@@ -177,6 +177,8 @@ The forced final answer at the tool-loop cap sends `tool_choice: "none"`; a mode
 STT (optional): `STT_PROVIDER` (`openai` | `none`, default `none`), `STT_API_KEY` (overrides `OPENAI_API_KEY`), `STT_BASE_URL` (custom Whisper-compatible endpoint), `STT_MODEL` (default `whisper-1`)
 
 TTS (optional): `TTS_PROVIDER` (`openai` | `none`, default `none`), `TTS_API_KEY` (overrides `OPENAI_API_KEY`), `TTS_BASE_URL` (custom OpenAI-compatible endpoint), `TTS_MODEL` (default `tts-1`), `TTS_VOICE` (default `alloy`)
+
+`SHODH_DEDICATED` (default `false`, the add-on sets `true`): this Shodh serves only this server, so entries without our `home-mind` tag are removed on start and by clearing a user's memory. Leave it off when other tools use the same Shodh.
 
 Integration tests: `SHODH_TEST_URL`, `SHODH_TEST_API_KEY`
 

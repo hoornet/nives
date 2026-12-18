@@ -45,7 +45,7 @@ Reading one sensor back to you is easy. Reasoning across all of them, over the w
 - **Works inside your automations.** Nives is also a Home Assistant **AI Task** provider: call `ai_task.generate_data` from any automation to get an answer or structured data, reasoned with your home's context. It can even look at a **camera snapshot** and tell you what matters (with a vision-capable model), which makes for smarter, low-false-alarm camera and doorbell alerts.
 - **Reachable from scripts and automations.** `conversation.process` works against the Nives agent without a conversation id, so a script or automation can hold a real back-and-forth, confirmations included.
 - **It can do the listening too**, with your own OpenRouter key. Optional, off by default. [See below](#using-it-by-voice).
-- **Your memories are stored on your machine.** The memory database lives on your Home Assistant box, not ours, and there's no telemetry. (To answer you, Nives does send the *relevant* memories plus your home layout to the model with each request. The add-on docs spell out exactly what goes where. Want none of it to leave the house? Run a local model via Ollama.)
+- **Your memories are stored on your machine.** The memory database lives on your Home Assistant box, not ours, and there's no telemetry. (To answer you, Nives does send what it remembers plus your home layout to the model with each request. The add-on docs spell out exactly what goes where. Want none of it to leave the house? Run a local model via Ollama.)
 - **The add-on's own API is protected.** A token is generated on first start and kept on your machine, so nothing else running on your Home Assistant box can talk to your assistant, drive your devices through it, or wipe what it remembers.
 - **Runs on your own key.** Anthropic, OpenAI, OpenRouter, Mistral, or a local Ollama model. Whichever you pick, the same server and memory run on your own machine; only the AI endpoint differs.
 
@@ -80,12 +80,12 @@ Would rather keep audio on your own hardware? Leave it off and use a local engin
 
 ![Nives architecture](assets/architecture.png)
 
-Everything that stores anything runs on your Home Assistant machine, in one container. The only thing that leaves is the request itself: what you said, the handful of memories relevant to it, and your home's layout. Your memory database never goes anywhere, and if you point Nives at Ollama on your own LAN, nothing leaves at all.
+Everything that stores anything runs on your Home Assistant machine, in one container. The only thing that leaves is the request itself: what you said, what Nives remembers about you (up to a size limit), and your home's layout. The memory database itself never goes anywhere, and if you point Nives at Ollama on your own LAN, nothing leaves at all.
 
 Two services share that container:
 
 - **Nives server**, the conversation engine. Connects to Home Assistant automatically (no URL or token to configure) and controls your devices through HA's own tools.
-- **Shodh Memory**, on-device cognitive memory with semantic search, so Nives surfaces the right context at the right moment. ([Shodh Memory](https://github.com/varun29ankuS/shodh-memory) is an independent open-source project. Nives integrates it, and the same engine powers home-mind.)
+- **Shodh Memory**, the on-device store for what Nives remembers. ([Shodh Memory](https://github.com/varun29ankuS/shodh-memory) is an independent open-source project. Nives integrates it, and the same engine powers home-mind.)
 
 ## Choosing how to power Nives
 

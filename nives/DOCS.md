@@ -262,7 +262,7 @@ Nothing is stored anywhere else — there is no copy of your memories or your ho
 
 To answer usefully, Nives has to tell the model about your home. Each request includes:
 - your message and recent conversation
-- the memories relevant to what you asked
+- what Nives remembers about you and your home, up to a size limit
 - your home layout — floors, rooms, and the device IDs in them
 - the capabilities of your lights
 - the results of anything it looks up to answer you (device states, history)

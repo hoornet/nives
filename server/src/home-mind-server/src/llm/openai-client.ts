@@ -110,8 +110,7 @@ export class OpenAIChatEngine implements IChatEngine {
     // 1. Load user's memory
     const facts = await this.memory.getFactsWithinTokenLimit(
       userId,
-      this.config.memoryTokenLimit,
-      message
+      this.config.memoryTokenLimit
     );
     const factContents = facts.map((f) => f.content);
     if (this.config.logLevel === "debug") {

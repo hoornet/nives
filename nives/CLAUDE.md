@@ -130,9 +130,11 @@ Shodh is a Rust-based semantic memory server. It stores facts about the user (pr
 | `/api/remember/batch` | POST | Batch store |
 | `/api/recall` | POST | Semantic search |
 | `/api/recall/tags` | POST | Tag-based recall |
-| `/api/proactive_context` | POST | Graph-based context |
+| `/api/users`, `/api/list/{user}` | GET | Everything stored, for clearing |
 | `/api/reinforce` | POST | Hebbian learning |
 | `/api/forget/{id}` | DELETE | Delete fact |
+
+**Never send the user's message to Shodh.** Its contextual endpoints (`/api/proactive_context` and the like) can store what they are given. Long-term memory holds the facts we store and nothing else. `SHODH_DEDICATED=true` (set by `options-to-env.sh`) lets the server remove entries without our `home-mind` tag on start.
 
 ### Known Issue: Memory Leak
 
