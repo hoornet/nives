@@ -20,7 +20,7 @@ Nives is in early access. It's a convenience assistant for everyday things — a
 Nives bundles two services in one add-on:
 
 - **Nives Server** — AI conversation engine that understands your smart home. Connects to Home Assistant automatically — no URL or token needed.
-- **Shodh Memory** — Cognitive memory system with semantic search. Remembers your preferences, routines, and device configurations across conversations.
+- **Shodh Memory** — Long-term memory engine. Remembers your preferences, routines, and device configurations across conversations.
 
 ## What Nives Can Do
 

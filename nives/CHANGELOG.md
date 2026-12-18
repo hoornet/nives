@@ -2,10 +2,10 @@
 
 ## 2.12.3
 
-- **Nives's long-term memory now holds only the facts it remembers about you and your home.** Until now, Nives passed each message to its memory engine to look for related memories, and the engine sometimes kept a message itself. Such messages didn't show up among your memories, and asking Nives to forget something didn't remove them. Nives no longer passes your messages on, and removes the ones that were kept when the add-on starts. Your memories stay as they are.
+- **Nives's long-term memory now holds only the facts it remembers about you and your home.** Until now, Nives passed each message to its memory engine to look for related memories, and the engine sometimes kept a message itself. Such messages didn't show up among your memories, and asking Nives to forget something didn't remove them. Nives no longer passes your messages on, and removes the ones that were kept when the add-on starts. The memories Nives lists for you stay.
 - Your messages no longer appear in the add-on's log through the memory engine.
-- Clearing the whole memory through the API now clears all of it, also when there are more than 100 memories.
-- The documentation now says it more precisely: with each request, Nives sends the AI model what it remembers about you, up to a size limit, not only the memories related to your question. How this works hasn't changed.
+- Clearing the whole memory through the API now clears all of it, also when there are more than 100 memories, and returns an error if something could not be deleted.
+- The documentation now says it more precisely: with each request, Nives sends the AI model what it remembers about you, up to a size limit, not only the memories related to your question.
 - Home Assistant will ask for one restart, as with every update. Server 0.21.3.
 
 ## 2.12.2
