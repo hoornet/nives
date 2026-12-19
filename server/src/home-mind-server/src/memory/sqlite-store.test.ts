@@ -260,6 +260,25 @@ describe("SqliteMemoryStore", () => {
       expect(await contents("ana")).toEqual(["Name is Jure."]);
     });
 
+    it("keeps facts that differ only in a sign or a vowel mark", async () => {
+      const texts = ["Alarm below -5°C", "Alarm below 5°C", "नाम काला है", "नाम किला है"];
+      store.importFacts(
+        texts.map((content, i) => ({ userId: "u", content, category: "baseline", confidence: 1, createdAt: at(i + 1) }))
+      );
+      expect(await contents("u")).toEqual(texts);
+    });
+
+    it("tells those who wait for it", async () => {
+      await store.whenImported();
+      store.importPending = true;
+      const told = vi.fn();
+      const waiting = store.whenImported().then(told);
+      await Promise.resolve();
+      expect(told).not.toHaveBeenCalled();
+      store.importFacts([]);
+      await waiting;
+    });
+
     it("is recorded together with the facts, and only once", async () => {
       expect(store.importRecord()).toBeNull();
       expect(() =>

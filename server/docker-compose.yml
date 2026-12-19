@@ -1,5 +1,6 @@
 # Runs the conversation server on its own, for working on it outside the add-on.
-# Memories and conversations are kept in the conversation_data volume.
+# Memories are kept in the conversation_data volume; conversations too with
+# CONVERSATION_STORAGE=sqlite.
 
 services:
   # Home Mind Server - API server

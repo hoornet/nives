@@ -25,10 +25,23 @@ export interface IMemoryStore {
    * such fact; a delete that failed throws.
    */
   deleteFact(userId: string, factId: string): Promise<boolean>;
-  /** Delete hidden, replaced facts with this content (see normalizeFactContent). */
-  deleteReplaced(userId: string, normalized: string): Promise<void>;
+  /** Delete hidden, replaced facts with this content. */
+  deleteReplaced(userId: string, content: string): Promise<void>;
   /** Delete everything; returns how many facts there were. */
   clearUserFacts(userId: string): Promise<number>;
+
+  /** A point in time to ask `goneSince` about. */
+  mark(): number;
+  /**
+   * The facts deleted since `mark`, so that something learned from before can't
+   * bring them back. Null: the whole memory was cleared or moved in meanwhile,
+   * or still has to be, and nothing from before may be stored.
+   */
+  goneSince(userId: string, mark: number): string[] | null;
+  /** Memories from an earlier version still have to be moved here; until then nothing can be read or stored. */
+  readonly importPending: boolean;
+  /** Resolves once they are here; at once if there is nothing to wait for. */
+  whenImported(): Promise<void>;
 
   /** Every user id that has facts. */
   listUsers(): Promise<string[]>;

@@ -312,6 +312,15 @@ export function createRouter(
   router.post("/memory/:userId/merge", async (req: Request, res: Response) => {
     try {
       const userId = req.params.userId as string;
+      // While earlier memories still wait to be moved here there is nothing to
+      // merge yet, and the integration asks only once per setup.
+      if (memory.importPending) {
+        void memory
+          .whenImported()
+          .then(() => mergeMemoryInto(userId, memory, mergeMarkerPath))
+          .catch((err) => console.error("Memory merge error:", err));
+        return res.json({ merged: 0, waiting: true });
+      }
       res.json(await mergeMemoryInto(userId, memory, mergeMarkerPath));
     } catch (error) {
       console.error("Memory merge error:", error);

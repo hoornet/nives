@@ -50,14 +50,20 @@ describe("selectFacts", () => {
 
   it("ignores accents and Slovene endings", () => {
     const facts = [fact("V spalnici želi 20 stopinj", 1), ...filler(50)];
-    expect(picked(facts, "Koliko naj bo v spalnica?")).toContain("V spalnici želi 20 stopinj");
+    expect(picked(facts, "Koliko naj bo spalnica topla?")).toContain("V spalnici želi 20 stopinj");
     expect(picked(facts, "kaj zeli ponoci")).toContain("V spalnici želi 20 stopinj");
   });
 
   it("gives a rare word more weight than a common one", () => {
     const common = Array.from({ length: 60 }, (_, i) => fact(`Light number zz${i} in house`, 100 + i));
     const facts = [fact("Light called Bertha is in the hallway", 1), ...common];
-    expect(picked(facts, "turn on light Bertha", 30)).toContain("Light called Bertha is in the hallway");
+    // Every fact shares exactly one word with this: the rare one has to win.
+    expect(picked(facts, "house Bertha", 30)).toContain("Light called Bertha is in the hallway");
+  });
+
+  it("finds words in languages written without spaces", () => {
+    const facts = [fact("卧室的温度应保持在二十度", 1), fact("客厅的灯晚上应该调暗", 2), ...filler(50)];
+    expect(picked(facts, "卧室的温度是多少？", 12)).toContain("卧室的温度应保持在二十度");
   });
 
   it("matches numbers exactly", () => {

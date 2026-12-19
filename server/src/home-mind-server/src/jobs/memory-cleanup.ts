@@ -1,16 +1,13 @@
 /**
  * Periodic memory cleanup job.
- * Runs everyone's facts through the garbage patterns and deletes matches,
- * then drops replaced facts and conversations that have been kept long enough.
+ * Drops replaced facts and conversations that have been kept long enough. It
+ * never judges a fact that is in use: that happens before one is learned.
  */
 
 import type { IMemoryStore } from "../memory/interface.js";
 import type { IConversationStore } from "../memory/types.js";
-import { matchesGarbagePattern } from "../memory/fact-patterns.js";
 
 export interface CleanupResult {
-  usersProcessed: number;
-  factsAnalyzed: number;
   factsDeleted: number;
   conversationsDeleted: number;
 }
@@ -68,42 +65,12 @@ export class MemoryCleanupJob {
   }
 
   async runOnce(): Promise<CleanupResult> {
-    const result: CleanupResult = {
-      usersProcessed: 0,
-      factsAnalyzed: 0,
-      factsDeleted: 0,
-      conversationsDeleted: 0,
-    };
+    const result: CleanupResult = { factsDeleted: 0, conversationsDeleted: 0 };
 
-    let users: string[] = [];
     try {
-      users = await this.memory.listUsers();
-      await this.memory.removeExpired();
+      result.factsDeleted = await this.memory.removeExpired();
     } catch (err) {
-      console.warn(`[cleanup] Skipping the facts this time: ${String(err)}`);
-    }
-
-    for (const userId of users) {
-      try {
-        const facts = await this.memory.getFacts(userId);
-        result.factsAnalyzed += facts.length;
-
-        for (const fact of facts) {
-          // Not by confidence: that was checked before the fact was stored.
-          const reason = matchesGarbagePattern(fact.content);
-          if (reason) {
-            const deleted = await this.memory.deleteFact(userId, fact.id);
-            if (deleted) {
-              result.factsDeleted++;
-              console.log(`[cleanup] Deleted a fact for ${userId}: ${reason}`);
-            }
-          }
-        }
-
-        result.usersProcessed++;
-      } catch (err) {
-        console.error("[cleanup] Failed to clean facts for %s:", userId, err);
-      }
+      console.error("[cleanup] Failed to delete replaced facts:", err);
     }
 
     // Clean up stale conversations
@@ -120,8 +87,7 @@ export class MemoryCleanupJob {
     }
 
     console.log(
-      `[cleanup] Done: ${result.usersProcessed} users, ` +
-        `${result.factsAnalyzed} facts analyzed, ${result.factsDeleted} deleted, ` +
+      `[cleanup] Done: ${result.factsDeleted} replaced facts and ` +
         `${result.conversationsDeleted} stale conversation messages removed`
     );
 

@@ -3,7 +3,11 @@ import { handleToolCall, extractAndStoreFacts, filterExtractedFacts, normalizeTi
 import { clearConfirmation } from "./automation-confirmations.js";
 import type { HomeAssistantClient } from "../ha/client.js";
 import { notExposedMessage } from "../ha/exposure.js";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import type { IMemoryStore } from "../memory/interface.js";
+import { SqliteMemoryStore } from "../memory/sqlite-store.js";
 import type { IFactExtractor } from "./interface.js";
 import type { ExtractedFact } from "../memory/types.js";
 
@@ -853,6 +857,8 @@ describe("extractAndStoreFacts", () => {
         { id: "old-1", content: "old fact", category: "preference" },
       ]),
       addFacts: vi.fn().mockResolvedValue(["new-id"]),
+      mark: () => 0,
+      goneSince: () => [],
     } as unknown as IMemoryStore;
 
     extractor = {
@@ -910,6 +916,59 @@ describe("extractAndStoreFacts", () => {
 
     expect(count).toBe(3);
     expect(memory.addFacts).toHaveBeenCalledTimes(1);
+  });
+
+  describe("when the memory changes while it is learning", () => {
+    let dir: string;
+    let store: SqliteMemoryStore;
+    const learnAfter = async (meanwhile: () => unknown, content: string) => {
+      const since = store.mark();
+      vi.mocked(extractor.extract).mockImplementation(async () => {
+        await meanwhile();
+        return [{ content, category: "preference" as const, confidence: 0.9 }];
+      });
+      await extractAndStoreFacts(store, extractor, 3000, "user-1", "msg", "resp", [], since);
+      return (await store.getFacts("user-1")).map((f) => f.content);
+    };
+    beforeEach(() => {
+      vi.spyOn(console, "log").mockImplementation(() => {});
+      dir = mkdtempSync(path.join(tmpdir(), "learn-"));
+      store = new SqliteMemoryStore(path.join(dir, "memory.db"));
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    });
+
+    it("does not bring back what was cleared", async () => {
+      expect(await learnAfter(() => store.clearUserFacts("user-1"), "User prefers the bedroom at 22")).toEqual([]);
+    });
+
+    it("does not bring back what was forgotten, and still learns the rest", async () => {
+      const [id] = await store.addFacts("user-1", [{ content: "User's dog is called Bruno", category: "identity" }]);
+      const forget = () => store.deleteFact("user-1", id);
+      expect(await learnAfter(forget, "The user's dog is called Bruno")).toEqual([]);
+      expect(await learnAfter(() => {}, "User likes tea in the morning")).toEqual(["User likes tea in the morning"]);
+    });
+
+    it("stores nothing it learned before the earlier memories arrived", async () => {
+      store.importPending = true;
+      const arrive = () =>
+        store.importFacts([
+          { userId: "user-1", content: "User prefers the bedroom at 20", category: "preference", confidence: 1, createdAt: new Date() },
+        ]);
+      const since = store.mark();
+      await extractAndStoreFacts(store, extractor, 3000, "user-1", "msg", "resp", [], since);
+      expect(extractor.extract).not.toHaveBeenCalled();
+      arrive();
+      await extractAndStoreFacts(store, extractor, 3000, "user-1", "msg", "resp", [], since);
+      expect((await store.getFacts("user-1")).map((f) => f.content)).toEqual(["User prefers the bedroom at 20"]);
+    });
+
+    it("is not bothered by what another user does", async () => {
+      expect(await learnAfter(() => store.clearUserFacts("user-2"), "User prefers the bedroom at 22")).toHaveLength(1);
+    });
   });
 
   it("returns 0 when extraction yields no facts", async () => {
@@ -1077,6 +1136,8 @@ describe("handleToolCall forget_memory", () => {
     memory = {
       getFacts: vi.fn().mockResolvedValue([fact("f-1", CANARY)]),
       deleteFact: vi.fn().mockResolvedValue(true),
+      mark: () => 0,
+      goneSince: () => [],
     } as unknown as IMemoryStore;
   });
 
@@ -1296,6 +1357,8 @@ describe("extractAndStoreFacts forget filtering", () => {
       getFactsWithinTokenLimit: vi.fn().mockResolvedValue([]),
       addFacts: vi.fn().mockResolvedValue(["new-1"]),
       deleteFact: vi.fn().mockResolvedValue(true),
+      mark: () => 0,
+      goneSince: () => [],
     } as unknown as IMemoryStore;
   });
 
@@ -1391,6 +1454,8 @@ describe("handleToolCall forget_memory — previewed memory vanishes before conf
       getFacts: vi.fn().mockResolvedValue([fact("f-old", "User's name is Jure")]),
       deleteFact: vi.fn().mockResolvedValue(true),
       deleteReplaced: vi.fn().mockResolvedValue(undefined),
+      mark: () => 0,
+      goneSince: () => [],
     } as unknown as IMemoryStore;
   });
 
@@ -1415,7 +1480,22 @@ describe("handleToolCall forget_memory — previewed memory vanishes before conf
     expect(confirm.memory_to_forget).toBeUndefined();
     expect(memory.deleteFact).not.toHaveBeenCalled();
     // The replaced fact is hidden, not gone: forgetting has to reach it.
-    expect(memory.deleteReplaced).toHaveBeenCalledWith("user-1", "user s name is jure");
+    expect(memory.deleteReplaced).toHaveBeenCalledWith("user-1", "user's name is jure");
+  });
+
+  it("a request for a memory that is there is about that one, whatever was previewed", async () => {
+    await handleToolCall(ha, "forget_memory", { query: "User's dog is called Fido" }, ctx("t0"));
+    memory.getFacts = vi.fn().mockResolvedValue([fact("f-new", "User's dog is called Bruno")]);
+    const result = await handleToolCall(ha, "forget_memory", { query: "User's dog is called Bruno" }, ctx("t2"));
+    expect(result).toMatchObject({ confirmation_required: true, memory_to_forget: "User's dog is called Bruno" });
+  });
+
+  it("a yes counts only for the person it was asked", async () => {
+    const ana = await handleToolCall(ha, "forget_memory", { query: "User's name is Jure" }, ctx("t1"));
+    expect(ana).toMatchObject({ confirmation_required: true });
+    const bor = await handleToolCall(ha, "forget_memory", { query: "User's name is Jure" }, { ...ctx("t2"), userId: "user-2" });
+    expect(bor).toMatchObject({ confirmation_required: true });
+    expect(memory.deleteFact).not.toHaveBeenCalled();
   });
 
   it("does not hijack an unrelated forget while another preview is stale", async () => {
@@ -1447,6 +1527,8 @@ describe("extractAndStoreFacts — one-word value swap survives (live 2.4.16 reg
       getFactsWithinTokenLimit: vi.fn().mockResolvedValue([]),
       addFacts: vi.fn().mockResolvedValue(["new-1"]),
       deleteFact: vi.fn().mockResolvedValue(true),
+      mark: () => 0,
+      goneSince: () => [],
     } as unknown as IMemoryStore;
     const extractor = {
       extract: vi.fn().mockResolvedValue([

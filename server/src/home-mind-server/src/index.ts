@@ -11,7 +11,7 @@ import { mountJsonBody } from "./api/json-body.js";
 const require = createRequire(import.meta.url);
 const { version } = require("../package.json");
 import { SqliteMemoryStore } from "./memory/sqlite-store.js";
-import { moveShodhMemories, removeOldShodhData } from "./memory/shodh-import.js";
+import { IMPORT_FAILED_NOTIFICATION_ID, moveShodhMemories, removeOldShodhData } from "./memory/shodh-import.js";
 import { createConversationStore } from "./memory/conversation-factory.js";
 import { MERGE_MARKER_FILENAME } from "./memory/shared-memory.js";
 import { HomeAssistantClient } from "./ha/client.js";
@@ -202,7 +202,11 @@ cleanupJob.start();
 
 // Clear the no-key notice, now that the server runs, and notices left by
 // earlier versions.
-const cancelClearNotices = scheduleClearStartupNotices(ha);
+// The one about moving memories may be left from a run that ended before it
+// could clear it.
+const cancelClearNotices = scheduleClearStartupNotices(ha, {
+  more: () => (memory.importPending ? [] : [IMPORT_FAILED_NOTIFICATION_ID]),
+});
 
 // With the tools bounded, a home that exposes nothing gives the assistant
 // nothing to reach; tell the user why rather than leave Nives looking broken.

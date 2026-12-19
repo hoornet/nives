@@ -137,6 +137,20 @@ describe("importing memories from Shodh", () => {
       await expect(readShodh(source())).rejects.toThrow(/more/);
     });
 
+    it("reads more facts than one answer holds", async () => {
+      shodh.state.users.big = ["device", "preference"].flatMap((category) =>
+        Array.from({ length: 6000 }, (_, i) => fact(`${category}${i}`, `${category} ${i}`, category))
+      );
+      expect((await readShodh(source())).filter((f) => f.userId === "big")).toHaveLength(12_000);
+    });
+
+    it("keeps a fact of ours whose category it doesn't know", async () => {
+      shodh.state.users.default.push(fact("6", "Odd one", "unheard-of"));
+      expect(await readShodh(source())).toContainEqual(
+        expect.objectContaining({ content: "Odd one", category: "preference" })
+      );
+    });
+
     it("never repeats what Shodh answered in an error", async () => {
       shodh.state.fail = true;
       const error = await readShodh(source()).catch((err) => String(err));
@@ -193,6 +207,20 @@ describe("importing memories from Shodh", () => {
       );
       expect(store.importPending).toBe(false);
       expect(await store.getFacts("default")).toHaveLength(2);
+    });
+
+    it("goes on trying to take the notice away when Home Assistant is down", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      shodh.state.fail = true;
+      await move({ retryMs: 1000 });
+      shodh.state.fail = false;
+      ha.callService.mockRejectedValueOnce(new Error("down"));
+      await vi.advanceTimersByTimeAsync(1000);
+      await vi.waitFor(() => expect(store.importPending).toBe(false), { interval: 5 });
+      await vi.waitFor(() => expect(ha.callService).toHaveBeenCalledTimes(2), { interval: 5 });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(ha.callService).toHaveBeenCalledTimes(3);
+      expect(ha.callService.mock.calls.slice(1).every(([, service]) => service === "dismiss")).toBe(true);
     });
 
     it("keeps going when Home Assistant can't show the notice", async () => {

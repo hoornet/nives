@@ -83,6 +83,7 @@ export class LLMClient implements IChatEngine {
     const turnId = randomUUID(); // nonce for this turn — powers the automation confirmation gate
     // ONE shared context for the whole turn — forget_memory writes
     // suppressExtraction back onto it, so per-call literals would drop the flag.
+    const memoryMark = this.memory.mark();
     const toolCtx: ToolContext = { conversationId, turnId, userId, memory: this.memory };
 
     // 1. Load user's memory
@@ -243,7 +244,8 @@ export class LLMClient implements IChatEngine {
       userId,
       message,
       responseText,
-      toolCtx.forgetTargets
+      toolCtx.forgetTargets,
+      memoryMark
     ).catch((err) => console.error("Fact extraction failed:", err));
 
     // 8. Nothing usable came back: say why, so the integration can show a real

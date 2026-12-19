@@ -61,6 +61,8 @@ describe("LLMClient (Anthropic engine)", () => {
 
     memory = {
       getFactsWithinTokenLimit: vi.fn().mockResolvedValue([]),
+      mark: () => 0,
+      goneSince: () => [],
     } as unknown as IMemoryStore;
     const conversations = {
       getConversationHistory: vi.fn().mockReturnValue([]),

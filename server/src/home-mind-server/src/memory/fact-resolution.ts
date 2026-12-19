@@ -33,12 +33,12 @@ export const MAX_CANDIDATES = 4;
  */
 export const FORGET_FILTER_THRESHOLD = 0.85;
 
-/** A set of stored facts sharing identical normalized content (duplicates are one memory). */
+/** A set of stored facts that are the same memory (see factKey). */
 export interface FactGroup {
   /** Original content of the first fact in the group (display form). */
   content: string;
-  /** Normalized content — the confirm gate's identity for this memory. */
-  normalized: string;
+  /** Its factKey — the confirm gate's identity for this memory. */
+  key: string;
   /** Every fact carrying this content; commit deletes them all. */
   ids: string[];
 }
@@ -49,13 +49,27 @@ export type ResolutionResult =
   | { status: "none"; suggestions: string[] };
 
 /**
- * Lowercase, strip everything that isn't a letter or number (Unicode-aware, so
- * diacritics like č/š/ž survive), collapse runs to single spaces.
+ * What makes two stored facts the same one: their text, apart from case, spacing
+ * and a full stop. Anything looser would fold "below -5" into "below 5".
+ */
+export function factKey(text: string): string {
+  const plain = text.normalize("NFC").toLowerCase().replace(/\s+/gu, " ").trim();
+  return plain.replace(/[.!]+$/u, "").trim() || plain;
+}
+
+/**
+ * The words of a text, for comparing wording: lowercase, punctuation gone, runs
+ * collapsed to single spaces. Combining marks stay (they are the vowels of many
+ * scripts), and so does the minus of a negative number.
  */
 export function normalizeFactContent(text: string): string {
   return text
+    .normalize("NFC")
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, (run, at: number, whole: string) => {
+      const minus = /[-−]$/.test(run) && (run.length > 1 || at === 0) && /^\p{N}/u.test(whole.slice(at + run.length));
+      return minus ? " -" : " ";
+    })
     .trim();
 }
 
@@ -96,10 +110,11 @@ const FILLER_MAX_LEN = 3;
  * and adds at most filler.
  *
  * Length is a poor sign of meaning for names and colours, so a word that took
- * another one's place in the sentence ("called Rex" → "called Zorro") counts as
- * a swap too, as long as either of them carries meaning.
+ * another one's place in the sentence counts as a swap too when one of them is a
+ * name ("called Rex" → "called Zorro"), or when the user said both in this turn
+ * ("not red, blue"). Without that evidence it is a rewording ("in" → "inside").
  */
-export function looksLikeRelearn(candidate: string, forgotten: string): boolean {
+export function looksLikeRelearn(candidate: string, forgotten: string, userMessage = ""): boolean {
   if (contentSimilarity(candidate, forgotten) < FORGET_FILTER_THRESHOLD) return false;
   const cand = tokenSet(normalizeFactContent(candidate));
   const gone = tokenSet(normalizeFactContent(forgotten));
@@ -112,15 +127,15 @@ export function looksLikeRelearn(candidate: string, forgotten: string): boolean 
   const dropped = [...gone].filter((t) => !cand.has(t) && meaningful(t));
   const added = [...cand].filter((t) => !gone.has(t) && meaningful(t));
   if (dropped.length > 0 && added.length > 0) return false; // swapped a value → replacement
-  return !swapsWord(candidate, forgotten, meaningful);
+  return !swapsWord(candidate, forgotten, userMessage);
 }
 
 /** Does one sentence have another word where the other has `x`, between the same neighbours? */
-function swapsWord(a: string, b: string, meaningful: (token: string) => boolean): boolean {
+function swapsWord(a: string, b: string, userMessage: string): boolean {
   const names = new Set(
     [a, b].flatMap((text) => text.match(/(?<=\s\P{L}*)\p{Lu}\p{L}*/gu) ?? []).map((name) => name.toLowerCase())
   );
-  const carries = (token: string) => meaningful(token) || names.has(token);
+  const said = tokenSet(normalizeFactContent(userMessage));
   const [first, second] = [a, b].map((text) => normalizeFactContent(text).split(" "));
   return first.some(
     (x, i) =>
@@ -130,7 +145,7 @@ function swapsWord(a: string, b: string, meaningful: (token: string) => boolean)
           !first.includes(y) &&
           first[i - 1] === second[j - 1] &&
           first[i + 1] === second[j + 1] &&
-          (carries(x) || carries(y))
+          (names.has(x) || names.has(y) || (said.has(x) && said.has(y)))
       )
   );
 }
@@ -155,10 +170,11 @@ interface ScoredGroup extends FactGroup {
 /**
  * Resolve a forget query against ALL of a user's facts.
  *
- * Facts with identical normalized content form one group (deleting "the" memory
- * must delete every duplicate, or the user sees it survive). Decision rules:
- *  - exact normalized equality → match, unconditionally (verbatim confirm calls
- *    must never be derailed into disambiguation by a near-duplicate)
+ * Copies of one fact form one group (deleting "the" memory must delete every
+ * duplicate, or the user sees it survive). Decision rules:
+ *  - the same text → match, unconditionally (verbatim confirm calls must never
+ *    be derailed into disambiguation by a near-duplicate)
+ *  - the same words, in one group only → match
  *  - best ≥ MATCH_THRESHOLD with no runner-up ≥ threshold within AMBIGUITY_GAP → match
  *  - two or more ≥ threshold within the gap → ambiguous (top MAX_CANDIDATES)
  *  - best in [SUGGESTION_THRESHOLD, MATCH_THRESHOLD) → none, with suggestions
@@ -175,15 +191,16 @@ export function resolveForgetQuery(query: string, facts: Fact[]): ResolutionResu
   for (const fact of facts) {
     const normalized = normalizeFactContent(fact.content);
     if (normalized.length === 0) continue;
-    const existing = groups.get(normalized);
+    const key = factKey(fact.content);
+    const existing = groups.get(key);
     if (existing) {
       existing.ids.push(fact.id);
       existing.newestCreatedAt = Math.max(existing.newestCreatedAt, fact.createdAt.getTime());
     } else {
       const exact = normalized === normalizedQuery;
-      groups.set(normalized, {
+      groups.set(key, {
         content: fact.content,
-        normalized,
+        key,
         ids: [fact.id],
         score: exact ? 1 : diceScore(queryTokens, tokenSet(normalized)),
         exact,
@@ -200,11 +217,13 @@ export function resolveForgetQuery(query: string, facts: Fact[]): ResolutionResu
   );
   if (ranked.length === 0) return { status: "none", suggestions: [] };
 
-  const strip = ({ content, normalized, ids }: ScoredGroup): FactGroup => ({ content, normalized, ids });
+  const strip = ({ content, key, ids }: ScoredGroup): FactGroup => ({ content, key, ids });
   const best = ranked[0];
 
-  // Exact equality wins outright — two distinct groups can never both be exact.
-  if (best.exact) return { status: "match", group: strip(best) };
+  const verbatim = groups.get(factKey(query));
+  if (verbatim) return { status: "match", group: strip(verbatim) };
+  // "Above 5" and "above >5" have the same words; then it is for the user to say.
+  if (best.exact && !ranked[1]?.exact) return { status: "match", group: strip(best) };
 
   if (best.score >= MATCH_THRESHOLD) {
     const rivals = ranked

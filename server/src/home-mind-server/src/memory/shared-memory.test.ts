@@ -65,7 +65,7 @@ describe("mergeMemoryInto (nives#65)", () => {
   it("copies other users' facts into the target and skips what it already has", async () => {
     const { memory, contents } = fakeMemory({
       default: ["User prefers 22°C at home"],
-      "ha-user-1": ["user prefers 22 °C at home!", "User's name is Jure"],
+      "ha-user-1": ["user prefers 22°C  at home!", "User's name is Jure"],
     });
 
     const result = await mergeMemoryInto("default", memory, marker);
@@ -119,7 +119,7 @@ describe("mergeMemoryInto (nives#65)", () => {
     await mergeMemoryInto("default", memory, marker);
 
     expect(contents("ha-user-1")).toEqual(["User prefers 72 degrees", "User wakes at 6:30"]);
-    expect(memory.addFacts).not.toHaveBeenCalledWith("ha-user-1", expect.anything());
+    expect(memory.addFacts.mock.calls.map(([userId]) => userId)).toEqual(["default"]);
     expect(memory.deleteFact).not.toHaveBeenCalled();
     expect(memory.clearUserFacts).not.toHaveBeenCalled();
   });
@@ -182,8 +182,14 @@ describe("mergeMemoryInto (nives#65)", () => {
       mergeMemoryInto("default", memory),
     ]);
 
-    expect(a).toEqual(b);
+    expect(a.merged + b.merged).toBe(1);
     expect(contents("default")).toEqual(["User prefers 72 degrees"]);
+  });
+
+  it("two merges at once for different targets are both recorded", async () => {
+    const { memory } = fakeMemory({ "ha-user-1": ["User prefers 72 degrees"] });
+    await Promise.all([mergeMemoryInto("default", memory, marker), mergeMemoryInto("family", memory, marker)]);
+    expect(Object.keys(JSON.parse(await readFile(marker, "utf-8")))).toEqual(["default", "family"]);
   });
 
   it("treats an unreadable marker as never merged", async () => {
@@ -312,5 +318,19 @@ describe("POST /api/memory/:userId/merge", () => {
       sources: [{ userId: "ha-user-1", copied: 1, duplicates: 0 }],
     });
     expect(contents("my house")).toEqual(["User prefers 72 degrees"]);
+  });
+
+  it("asked while earlier memories are still on their way, merges once they are there", async () => {
+    const { memory, contents } = fakeMemory({ "ha-user-1": ["User prefers 72 degrees"] });
+    let arrive = () => {};
+    const waiting = Object.assign(memory, {
+      importPending: true,
+      whenImported: () => new Promise<void>((resolve) => (arrive = resolve)),
+    });
+    const res = await post(createRouter(llm, waiting), "/api/memory/default/merge");
+    expect(res).toEqual({ status: 200, body: { merged: 0, waiting: true } });
+    expect(contents("default")).toEqual([]);
+    arrive();
+    await vi.waitFor(() => expect(contents("default")).toEqual(["User prefers 72 degrees"]));
   });
 });

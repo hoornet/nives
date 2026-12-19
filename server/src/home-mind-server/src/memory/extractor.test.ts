@@ -91,8 +91,16 @@ describe("FactExtractor", () => {
     logged.mockRestore();
   });
 
+  it("returns no facts for an answer that isn't JSON, and doesn't log it", async () => {
+    const logged = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockCreate.mockResolvedValue({ content: [{ type: "text", text: "The alarm code is bumblebee" }] });
+    expect(await extractor.extract("The alarm code is bumblebee", "Noted.")).toEqual([]);
+    expect(logged).toHaveBeenCalled();
+    expect(JSON.stringify(logged.mock.calls)).not.toContain("bumblebee");
+  });
+
   it("returns no facts when the reply holds no text", async () => {
-    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const logged = vi.spyOn(console, "warn").mockImplementation(() => {});
     mockCreate.mockResolvedValue({
       content: [{ type: "thinking", thinking: "", signature: "sig" }],
     });

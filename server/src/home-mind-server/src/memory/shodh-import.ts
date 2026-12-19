@@ -86,29 +86,36 @@ export async function readShodh({ baseUrl, apiKey }: ShodhSource): Promise<Impor
 
   const facts: ImportedFact[] = [];
   for (const userId of await request<string[]>("/api/users")) {
-    const { memories } = await request<{ memories: RecalledMemory[] }>("/api/recall/tags", {
-      user_id: userId,
-      tags: [OWN_TAG],
-      limit: MAX_RECALLED,
-    });
-    if (memories.length >= MAX_RECALLED) throw new Error("Shodh holds more facts than it can hand over at once");
+    // Category by category, because one answer holds a limited number of facts,
+    // and then all at once, for one that has no category we know.
+    const memories = new Map<string, RecalledMemory>();
+    for (const tag of [...CATEGORIES, OWN_TAG]) {
+      const answer = await request<{ memories: RecalledMemory[] }>("/api/recall/tags", {
+        user_id: userId,
+        tags: [tag],
+        limit: MAX_RECALLED,
+      });
+      if (tag !== OWN_TAG && answer.memories.length >= MAX_RECALLED) {
+        throw new Error("Shodh holds more facts than it can hand over at once");
+      }
+      for (const memory of answer.memories) memories.set(memory.id, memory);
+    }
 
-    // A second reading, by another route, to notice facts the first one missed.
-    const read = new Set(memories.map((memory) => memory.id));
+    // Another reading, by another route, to notice facts missing from those.
     const listed = await request<{ memories: { id: string; tags: string[] }[] }>(
       `/api/list/${encodeURIComponent(userId)}?limit=${MAX_LISTED}`
     );
-    const missed = listed.memories.filter(({ id, tags }) => tags.includes(OWN_TAG) && !read.has(id)).length;
+    const missed = listed.memories.filter(({ id, tags }) => tags.includes(OWN_TAG) && !memories.has(id)).length;
     if (missed > 0) throw new Error(`Shodh's answer is incomplete: ${missed} facts are missing`);
 
-    for (const { experience, importance, created_at } of memories) {
+    for (const { experience, importance, created_at } of memories.values()) {
+      if (!experience.tags.includes(OWN_TAG) || !experience.content.trim()) continue;
       // The tag, not Shodh's own type, which has no match for some categories.
-      const category = experience.tags.find((tag) => CATEGORIES.includes(tag)) as FactCategory | undefined;
-      if (!category || !experience.content.trim()) continue;
+      const category = experience.tags.find((tag) => CATEGORIES.includes(tag)) ?? "preference";
       facts.push({
         userId,
         content: experience.content,
-        category,
+        category: category as FactCategory,
         // Shodh lowers `importance` by itself when facts resemble each other.
         confidence: experience.importance_override ?? importance,
         createdAt: new Date(created_at),
@@ -189,16 +196,22 @@ export async function moveShodhMemories(
   store.importPending = true;
   let timer: NodeJS.Timeout | undefined;
   let stopped = false;
-  const notice = async (service: "create" | "dismiss", text = {}) => {
+  const notice = async (service: "create" | "dismiss", text = {}): Promise<boolean> => {
     try {
       await ha.callService("persistent_notification", service, undefined, {
         notification_id: IMPORT_FAILED_NOTIFICATION_ID,
         ...text,
       });
+      return true;
     } catch (err) {
       console.warn(`[memory] Could not ${service} the Home Assistant notice: ${String(err)}`);
+      return false;
     }
   };
+  const clearNotice = async () => {
+    if (!(await notice("dismiss")) && !stopped) timer = setTimeout(clearNotice, retryMs);
+  };
+  let noticed = false;
   const attempt = async () => {
     try {
       const shodh = shodhUrl
@@ -213,9 +226,10 @@ export async function moveShodhMemories(
       if (stopped) return;
       const { users, facts: moved, duplicates } = store.importFacts(facts);
       console.log(`[memory] Moved ${moved} facts of ${users} users to the new memory (${duplicates} duplicates)`);
-      await notice("dismiss");
+      if (noticed) await clearNotice();
     } catch (err) {
       console.warn(`[memory] Could not move the earlier memories, trying again later: ${String(err)}`);
+      noticed = true;
       await notice("create", IMPORT_FAILED_MESSAGE);
       if (!stopped) timer = setTimeout(attempt, retryMs);
     }

@@ -22,7 +22,7 @@
 import { promises as fs } from "node:fs";
 import type { IMemoryStore } from "./interface.js";
 import type { Fact } from "./types.js";
-import { normalizeFactContent } from "./fact-resolution.js";
+import { factKey } from "./fact-resolution.js";
 
 /** Lives next to the conversation database; see createRouter's caller. */
 export const MERGE_MARKER_FILENAME = "memory-merges.json";
@@ -90,14 +90,13 @@ async function readMarker(markerPath: string): Promise<Record<string, unknown>> 
   }
 }
 
-// Two merges for the same bucket at once (an entry reloaded twice in quick
-// succession, or a client retrying after its own timeout) would both see the
-// facts as missing and copy them twice. The second caller waits for the first.
-const inFlight = new Map<string, Promise<MergeResult>>();
+// One merge at a time. Two for the same bucket would both see the facts as
+// missing, and two for different ones would overwrite each other's marker.
+let last: Promise<unknown> = Promise.resolve();
 
 /**
  * Copy every fact held by any other user into `target`, skipping facts
- * whose normalised content `target` already has.
+ * `target` already has.
  *
  * Non-destructive: the source buckets are only read, so turning shared memory
  * off later restores per-user memories with nothing lost. Idempotent: when
@@ -111,12 +110,8 @@ export function mergeMemoryInto(
   memory: IMemoryStore,
   markerPath?: string
 ): Promise<MergeResult> {
-  const running = inFlight.get(target);
-  if (running) return running;
-  const merge = runMerge(target, memory, markerPath).finally(() =>
-    inFlight.delete(target)
-  );
-  inFlight.set(target, merge);
+  const merge = last.then(() => runMerge(target, memory, markerPath));
+  last = merge.catch(() => {});
   return merge;
 }
 
@@ -131,7 +126,7 @@ async function runMerge(
   }
 
   const present = new Set(
-    (await memory.getFacts(target)).map((fact) => normalizeFactContent(fact.content))
+    (await memory.getFacts(target)).map((fact) => factKey(fact.content))
   );
   const plan: { userId: string; facts: Fact[]; duplicates: number }[] = [];
   for (const userId of await memory.listUsers()) {
@@ -139,7 +134,7 @@ async function runMerge(
     const facts: Fact[] = [];
     let duplicates = 0;
     for (const fact of await memory.getFacts(userId)) {
-      const key = normalizeFactContent(fact.content);
+      const key = factKey(fact.content);
       if (!key) continue; // nothing to copy
       if (present.has(key)) {
         duplicates++;
@@ -165,22 +160,19 @@ async function runMerge(
     );
   }
 
-  const sources: MergeSource[] = [];
-  for (const { userId, facts, duplicates } of plan) {
-    const ids =
-      facts.length === 0
-        ? []
-        : await memory.addFacts(
-            target,
-            facts.map((fact) => ({
-              content: fact.content,
-              category: fact.category,
-              confidence: fact.confidence,
-            })),
-            "merged"
-          );
-    sources.push({ userId, copied: ids.length, duplicates });
-  }
+  // All in one write, so a merge that fails has copied nothing.
+  await memory.addFacts(
+    target,
+    plan.flatMap(({ facts }) =>
+      facts.map(({ content, category, confidence }) => ({ content, category, confidence }))
+    ),
+    "merged"
+  );
+  const sources: MergeSource[] = plan.map(({ userId, facts, duplicates }) => ({
+    userId,
+    copied: facts.length,
+    duplicates,
+  }));
   const merged = sources.reduce((sum, source) => sum + source.copied, 0);
   console.log(
     `[memory-merge] Merged ${merged} facts into "${target}" from ${sources.length} other ` +

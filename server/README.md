@@ -36,7 +36,7 @@ docker compose up -d --build
 curl http://localhost:3100/api/health
 ```
 
-Memories and conversations are kept in the `conversation_data` volume.
+Memories are kept in the `conversation_data` volume. Conversations are gone after a restart unless you set `CONVERSATION_STORAGE=sqlite`, which keeps them there too.
 
 ### Coming from a version that ran Shodh Memory next to the server
 

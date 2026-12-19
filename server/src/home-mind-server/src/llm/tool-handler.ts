@@ -15,7 +15,7 @@ import {
 import {
   resolveForgetQuery,
   contentSimilarity,
-  normalizeFactContent,
+  factKey,
   looksLikeRelearn,
   MATCH_THRESHOLD,
 } from "../memory/fact-resolution.js";
@@ -66,9 +66,10 @@ async function alreadyGoneResult(
   query: string,
   facts: Fact[]
 ): Promise<Record<string, unknown> | null> {
-  const conversationId = ctx.conversationId;
-  if (!conversationId) return null;
-  const present = new Set(facts.map((f) => normalizeFactContent(f.content)));
+  if (!ctx.conversationId) return null;
+  const conversationId = gateOf(ctx.conversationId, userId);
+  const present = new Set(facts.map((f) => factKey(f.content)));
+  if (present.has(factKey(query))) return null; // names a memory that is there
   for (const identity of pendingIdentities(conversationId, "forget_memory")) {
     if (present.has(identity)) continue; // still there → ordinary confirm flow
     if (contentSimilarity(query, identity) < MATCH_THRESHOLD) continue; // unrelated pending forget
@@ -84,6 +85,9 @@ async function alreadyGoneResult(
   }
   return null;
 }
+
+/** A yes counts only for the person whose memory the preview was about. */
+const gateOf = (conversationId: string, userId: string) => `${conversationId}/${userId}`;
 
 /** Record a memory this turn's forget flow touched, so extraction won't re-learn it. */
 function noteForgetTargets(ctx: ToolContext | undefined, ...contents: string[]): void {
@@ -206,8 +210,11 @@ export async function handleToolCall(
   ctx?: ToolContext
 ): Promise<unknown> {
   const start = Date.now();
-  // What the user wants forgotten must not live on in the log.
-  const logged = toolName === "forget_memory" ? "(not logged)" : JSON.stringify(input);
+  // What the user wants forgotten must not live on in the log, nor must a code.
+  const logged =
+    toolName === "forget_memory"
+      ? "(not logged)"
+      : JSON.stringify(input, (key, value) => (key === "code" ? "(not logged)" : value));
   console.log(`[tool] ${toolName} called with: ${logged}`);
   // Set once a confirmed automation change is being written to Home Assistant;
   // only a failure after that point hands the confirmation back.
@@ -536,7 +543,7 @@ export async function handleToolCall(
         // Whether this call previews or commits, the fact is on its way out —
         // never let this turn's transcript teach it back.
         noteForgetTargets(ctx, group.content);
-        const conversationId = ctx.conversationId;
+        const conversationId = ctx.conversationId && gateOf(ctx.conversationId, userId);
         const turnId = ctx.turnId;
         // No conversation continuity → the confirm gate CANNOT run, so refuse
         // rather than fall through and delete.
@@ -557,8 +564,8 @@ export async function handleToolCall(
           };
           break;
         }
-        if (!isConfirmed(conversationId, "forget_memory", input, turnId, group.normalized)) {
-          recordPreview(conversationId, "forget_memory", input, turnId, group.normalized);
+        if (!isConfirmed(conversationId, "forget_memory", input, turnId, group.key)) {
+          recordPreview(conversationId, "forget_memory", input, turnId, group.key);
           result = {
             confirmation_required: true,
             memory_to_forget: group.content,
@@ -575,7 +582,7 @@ export async function handleToolCall(
           console.error("[memory] Could not delete a fact:", err);
           // Re-arm the slot with the CURRENT turnId so a "try again" next turn
           // commits immediately instead of restarting the confirm dance.
-          recordPreview(conversationId, "forget_memory", input, turnId, group.normalized);
+          recordPreview(conversationId, "forget_memory", input, turnId, group.key);
           result = {
             error:
               "The memory service could not delete that right now. Tell the user it didn't work and to ask again in a moment — a repeat request will delete it straight away without another confirmation.",
@@ -650,8 +657,11 @@ export async function extractAndStoreFacts(
    * id, and the user watches a deleted memory reappear. Everything else in the
    * same turn ("…my name is now HAL 9000") is stored as usual.
    */
-  forgetTargets?: string[]
+  forgetTargets: string[] = [],
+  /** `memory.mark()` from when the turn began. */
+  since = memory.mark()
 ): Promise<number> {
+  if (memory.goneSince(userId, since) === null) return 0;
   const existingFacts = await memory.getFactsWithinTokenLimit(userId, tokenLimit, userMessage);
 
   const extractedFacts = await extractor.extract(
@@ -667,12 +677,18 @@ export async function extractAndStoreFacts(
     console.debug(`[filter] Skipped a fact for ${userId}: ${reason}`);
   }
 
-  const targets = forgetTargets ?? [];
+  // This runs beside the conversation, so the memory may have changed under it.
+  const gone = memory.goneSince(userId, since);
+  if (gone === null) {
+    console.log(`[memory] Learned nothing for ${userId}: the memory was cleared or moved meanwhile`);
+    return 0;
+  }
+  const targets = [...forgetTargets, ...gone];
   const survivors =
     targets.length === 0
       ? kept
       : kept.filter((fact) => {
-          const hit = targets.find((target) => looksLikeRelearn(fact.content, target));
+          const hit = targets.find((target) => looksLikeRelearn(fact.content, target, userMessage));
           if (hit) {
             console.log(`[memory] extraction dropped a fact for ${userId}: it re-learns a memory just forgotten`);
             return false;

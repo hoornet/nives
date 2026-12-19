@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  factKey,
   normalizeFactContent,
   resolveForgetQuery,
   MATCH_THRESHOLD,
@@ -259,16 +260,61 @@ describe("looksLikeRelearn — short values", () => {
     ["The user's dog is called Zorro", "The user's dog is called Rex"],
     ["The user's dog is called Rex", "The user's dog is called Zorro"],
     ["The user's older son is called Jan", "The user's older son is called Tim"],
-    ["User wants the desk lamp to be blue in the evening", "User wants the desk lamp to be red in the evening"],
     ["The user's dog Max sleeps in the hallway", "The user's dog Rex sleeps in the hallway"],
   ])("keeps the correction %j", (replacement, forgotten) => {
     expect(looksLikeRelearn(replacement, forgotten)).toBe(false);
   });
 
+  // On, off and the colours look like grammar words; that the user said both tells them apart.
   it.each([
+    ["User wants the desk lamp to be blue in the evening", "User wants the desk lamp to be red in the evening", "Forget the red desk lamp, make it blue"],
+    ["The user prefers the porch lights to be off at night", "The user prefers the porch lights to be on at night", "I don't want the porch lights on at night any more, off please"],
+  ])("keeps the correction %j when the user said it", (replacement, forgotten, said) => {
+    expect(looksLikeRelearn(replacement, forgotten, said)).toBe(false);
+    expect(looksLikeRelearn(replacement, forgotten, "yes")).toBe(true);
+  });
+
+  it.each([
+    ["The user prefers warm lights inside the bedroom", "The user prefers warm lights in the bedroom"],
     ["User prefers a bedroom temperature of 21 at night", "User prefers the bedroom temperature of 21 at night"],
     ["The user's old dog is called Rex", "User's old dog is called Rex"],
   ])("still drops the restatement %j", (candidate, forgotten) => {
-    expect(looksLikeRelearn(candidate, forgotten)).toBe(true);
+    expect(looksLikeRelearn(candidate, forgotten, `Forget that ${candidate}`)).toBe(true);
+  });
+});
+
+describe("factKey", () => {
+  it("ignores case, spacing, a full stop and how accents are encoded", () => {
+    expect(factKey("  The dog is\ncalled Rex. ")).toBe(factKey("the dog is called REX"));
+    expect(factKey("\u017dan")).toBe(factKey("Z\u030can"));
+  });
+
+  it.each([
+    ["Alarm below -5°C", "Alarm below 5°C"],
+    ["Alarm at > 5", "Alarm at < 5"],
+    ["Offset 2.1", "Offset 21"],
+    ["नाम काला है", "नाम किला है"],
+    ["Uses C++", "Uses C"],
+  ])("keeps %j and %j apart", (a, b) => {
+    expect(factKey(a)).not.toBe(factKey(b));
+  });
+});
+
+describe("normalizeFactContent", () => {
+  it("keeps a minus sign, not a hyphen or a range", () => {
+    expect(normalizeFactContent("below -5 °C")).toBe("below -5 c");
+    expect(normalizeFactContent("-5")).toBe("-5");
+    expect(normalizeFactContent("21-23, semi-dark")).toBe("21 23 semi dark");
+  });
+});
+
+describe("resolveForgetQuery — facts that differ only in signs", () => {
+  const facts = ["Alarm at > 5 degrees", "Alarm at < 5 degrees"].map((content, i) => ({
+    id: `s${i}`, userId: "u", content, category: "preference" as const, confidence: 1,
+    createdAt: new Date(i), confirmedAt: new Date(i),
+  }));
+  it("takes the one that was quoted, and asks when the query fits both", () => {
+    expect(resolveForgetQuery("alarm at < 5 degrees", facts)).toMatchObject({ status: "match", group: { ids: ["s1"] } });
+    expect(resolveForgetQuery("alarm at 5 degrees", facts)).toMatchObject({ status: "ambiguous" });
   });
 });

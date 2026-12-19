@@ -16,10 +16,19 @@ const STEM_SHARE = 0.7;
 
 const tokensOf = (fact: Fact) => Math.ceil(fact.content.length / 4);
 
+/** Scripts written without spaces between words. */
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
+
 function words(text: string): Set<string> {
   // Accents off, so "zeli" finds "želi".
-  const plain = normalizeFactContent(text).normalize("NFD").replace(/\p{M}/gu, "");
-  return new Set(plain.split(" ").filter(Boolean));
+  const plain = normalizeFactContent(text).normalize("NFD").replace(/(?<=\p{Script=Latin})\p{M}+/gu, "").normalize("NFC");
+  return new Set(
+    plain
+      .split(" ")
+      .flatMap((word) => (UNSPACED.test(word) ? [...segmenter.segment(word)].map((part) => part.segment) : word))
+      .filter(Boolean)
+  );
 }
 
 /** "spalnica" and "spalnici" are the same word; 1234 and 12345 are not the same number. */

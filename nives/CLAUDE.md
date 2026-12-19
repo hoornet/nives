@@ -117,6 +117,7 @@ Up to 2.12 memories were kept in Shodh Memory, which ran as a service of its own
 
 - The copy is one transaction together with its record in `memory.db`, so an add-on killed halfway starts over with nothing written.
 - Until it has worked, chat runs without memories and the store refuses to read, learn, delete, clear or merge. The `nives_memory_move` notification says so, and the server tries again every 10 minutes.
+- `POST /api/memory/:userId/merge` asked for meanwhile is answered at once and runs when the import is done.
 - `/data/shodh` is deleted 30 days after the import, or at once when a memory is cleared.
 - The `nives-server` run script kills a Shodh left over from a server that died during the move, because it would keep the data locked. It matches the command line `shodh-import.ts` uses, so change the two together.
 - People update from any version, so don't remove the importer, the binary or `/api/memory/:userId/merge` because "everyone has updated by now".

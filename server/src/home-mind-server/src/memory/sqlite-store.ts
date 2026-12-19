@@ -11,13 +11,16 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { normalizeFactContent } from "./fact-resolution.js";
+import { factKey } from "./fact-resolution.js";
 import { selectFacts } from "./fact-selection.js";
 import type { FactSource, IMemoryStore } from "./interface.js";
 import type { ExtractedFact, Fact, FactCategory } from "./types.js";
 
 /** How long a replaced fact stays in the file, hidden. */
 export const REPLACED_FACT_DAYS = 30;
+
+/** How long to remember what left; longer than any turn and its learning take. */
+const DEPARTURE_MS = 10 * 60 * 1000;
 
 const SCHEMA_VERSION = 1;
 const IMPORT_KEY = "shodh_import";
@@ -33,7 +36,7 @@ const SCHEMA = `
     id TEXT PRIMARY KEY,
     owner INTEGER NOT NULL REFERENCES owners(id),
     content TEXT NOT NULL,
-    normalized TEXT NOT NULL,
+    key TEXT NOT NULL,
     category TEXT NOT NULL,
     confidence REAL NOT NULL,
     source TEXT NOT NULL,
@@ -43,7 +46,7 @@ const SCHEMA = `
     replaced_at TEXT
   );
   -- One live copy of a fact per owner. Replaced ones may repeat: 22, then 20, then 22 again.
-  CREATE UNIQUE INDEX facts_live ON facts(owner, normalized) WHERE replaced_at IS NULL;
+  CREATE UNIQUE INDEX facts_live ON facts(owner, key) WHERE replaced_at IS NULL;
   CREATE INDEX facts_replaced_by ON facts(replaced_by) WHERE replaced_by IS NOT NULL;
   CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
@@ -83,8 +86,13 @@ interface NewRow {
   createdAt: string;
 }
 
-/** What makes two facts the same. Facts with no letters or digits compare as written. */
-const identityOf = (content: string) => normalizeFactContent(content) || content.trim();
+/** Something that left the memory; no content means all of it changed. */
+interface Departure {
+  mark: number;
+  at: number;
+  userId?: string;
+  content?: string;
+}
 
 export class SqliteMemoryStore implements IMemoryStore {
   /**
@@ -97,12 +105,15 @@ export class SqliteMemoryStore implements IMemoryStore {
   onCleared?: () => void | Promise<void>;
 
   private db: Database.Database;
+  private departures: Departure[] = [];
+  private lastMark = 0;
+  private imported: (() => void)[] = [];
 
   constructor(file: string) {
     mkdirSync(path.dirname(file), { recursive: true });
     this.db = new Database(file);
-    // No WAL: with one complete file, a backup taken at any moment holds it all,
-    // and a forgotten fact doesn't linger in a second one.
+    // No WAL: between writes everything is in one file, so a backup of that file
+    // is complete, and a forgotten fact doesn't linger in a second one.
     this.db.pragma("journal_mode = DELETE");
     this.db.pragma("foreign_keys = ON");
     // Overwrite deleted facts in the file instead of only unlinking them.
@@ -187,21 +198,22 @@ export class SqliteMemoryStore implements IMemoryStore {
     return this.db.transaction(() => {
       const fact = this.db
         .prepare(
-          `SELECT f.owner, f.normalized FROM facts f JOIN owners o ON o.id = f.owner
+          `SELECT f.owner, f.content, f.key FROM facts f JOIN owners o ON o.id = f.owner
            WHERE o.user_id = ? AND f.id = ? AND f.replaced_at IS NULL`
         )
-        .get(userId, factId) as { owner: number; normalized: string } | undefined;
+        .get(userId, factId) as { owner: number; content: string; key: string } | undefined;
       if (!fact) return false;
-      this.deleteWithHistory(fact.owner, [factId, ...this.replacedIds(fact.owner, fact.normalized)]);
+      this.deleteWithHistory(fact.owner, [factId, ...this.replacedIds(fact.owner, fact.key)]);
+      this.noteDeparture({ userId, content: fact.content });
       return true;
     })();
   }
 
-  async deleteReplaced(userId: string, normalized: string): Promise<void> {
+  async deleteReplaced(userId: string, content: string): Promise<void> {
     this.refuseWhilePending();
     this.db.transaction(() => {
       const owner = this.ownerOf(userId);
-      this.deleteWithHistory(owner, this.replacedIds(owner, normalized));
+      this.deleteWithHistory(owner, this.replacedIds(owner, factKey(content)));
     })();
   }
 
@@ -211,6 +223,7 @@ export class SqliteMemoryStore implements IMemoryStore {
     this.db
       .prepare("DELETE FROM facts WHERE owner = (SELECT id FROM owners WHERE user_id = ?)")
       .run(userId);
+    this.noteDeparture({ userId });
     await this.onCleared?.();
     return count;
   }
@@ -229,6 +242,17 @@ export class SqliteMemoryStore implements IMemoryStore {
   async removeExpired(): Promise<number> {
     const before = new Date(Date.now() - REPLACED_FACT_DAYS * 24 * 60 * 60 * 1000).toISOString();
     return this.db.prepare("DELETE FROM facts WHERE replaced_at < ?").run(before).changes;
+  }
+
+  mark(): number {
+    return this.lastMark;
+  }
+
+  goneSince(userId: string, mark: number): string[] | null {
+    if (this.importPending) return null;
+    const gone = this.departures.filter((d) => d.mark > mark && (d.userId ?? userId) === userId);
+    if (gone.some((d) => d.content === undefined)) return null;
+    return gone.map((d) => d.content!);
   }
 
   /** The import from the earlier store, or null if it has not happened. */
@@ -268,11 +292,26 @@ export class SqliteMemoryStore implements IMemoryStore {
       return done;
     })();
     this.importPending = false;
+    this.noteDeparture({});
+    this.imported.forEach((run) => run());
+    this.imported = [];
     return record;
   }
 
   close(): void {
     this.db.close();
+  }
+
+  /** Resolves once memories from an earlier version are here; at once if there are none to wait for. */
+  whenImported(): Promise<void> {
+    if (!this.importPending) return Promise.resolve();
+    return new Promise((resolve) => this.imported.push(resolve));
+  }
+
+  private noteDeparture(what: Pick<Departure, "userId" | "content">): void {
+    const now = Date.now();
+    this.departures = this.departures.filter((d) => now - d.at < DEPARTURE_MS);
+    this.departures.push({ mark: ++this.lastMark, at: now, ...what });
   }
 
   private refuseWhilePending(): void {
@@ -290,11 +329,11 @@ export class SqliteMemoryStore implements IMemoryStore {
 
   /** Store a fact, or confirm the live one that says the same. */
   private put(owner: number, row: NewRow): { id: string; isNew: boolean } {
-    const normalized = identityOf(row.content);
+    const key = factKey(row.content);
     const existing = this.db
-      .prepare("SELECT id FROM facts WHERE owner = ? AND normalized = ? AND replaced_at IS NULL")
+      .prepare("SELECT id FROM facts WHERE owner = ? AND key = ? AND replaced_at IS NULL")
       .pluck()
-      .get(owner, normalized) as string | undefined;
+      .get(owner, key) as string | undefined;
     if (existing) {
       this.db.prepare("UPDATE facts SET confirmed_at = ? WHERE id = ?").run(row.createdAt, existing);
       return { id: existing, isNew: false };
@@ -302,18 +341,18 @@ export class SqliteMemoryStore implements IMemoryStore {
     const id = randomUUID();
     this.db
       .prepare(
-        `INSERT INTO facts (id, owner, content, normalized, category, confidence, source, created_at, confirmed_at)
-         VALUES (@id, @owner, @content, @normalized, @category, @confidence, @source, @createdAt, @createdAt)`
+        `INSERT INTO facts (id, owner, content, key, category, confidence, source, created_at, confirmed_at)
+         VALUES (@id, @owner, @content, @key, @category, @confidence, @source, @createdAt, @createdAt)`
       )
-      .run({ id, owner, normalized, ...row });
+      .run({ id, owner, key, ...row });
     return { id, isNew: true };
   }
 
-  private replacedIds(owner: number, normalized: string): string[] {
+  private replacedIds(owner: number, key: string): string[] {
     return this.db
-      .prepare("SELECT id FROM facts WHERE owner = ? AND normalized = ? AND replaced_at IS NOT NULL")
+      .prepare("SELECT id FROM facts WHERE owner = ? AND key = ? AND replaced_at IS NOT NULL")
       .pluck()
-      .all(owner, normalized) as string[];
+      .all(owner, key) as string[];
   }
 
   /** Delete facts and, back through every correction, what they replaced. */

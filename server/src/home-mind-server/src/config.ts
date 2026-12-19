@@ -152,7 +152,8 @@ export function loadConfig(): Config {
     haToken: process.env.HA_TOKEN,
     haSkipTlsVerify: process.env.HA_SKIP_TLS_VERIFY,
     memoryDbPath: emptyToUndefined(process.env.MEMORY_DB_PATH),
-    shodhStorage: emptyToUndefined(process.env.SHODH_STORAGE),
+    // Only the source that is read may ever be deleted.
+    shodhStorage: process.env.SHODH_URL ? undefined : emptyToUndefined(process.env.SHODH_STORAGE),
     shodhUrl: emptyToUndefined(process.env.SHODH_URL),
     shodhApiKey: emptyToUndefined(process.env.SHODH_API_KEY),
     memoryTokenLimit: process.env.MEMORY_TOKEN_LIMIT,
