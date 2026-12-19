@@ -147,7 +147,7 @@ export function loadConfig(): Config {
     // OPENAI_MAX_TOKENS was documented as the way to raise this and only ever
     // reached the fact extractor, so it is honoured here too rather than
     // quietly ignored.
-    maxOutputTokens: emptyToUndefined(process.env.MAX_OUTPUT_TOKENS ?? process.env.OPENAI_MAX_TOKENS),
+    maxOutputTokens: emptyToUndefined(process.env.MAX_OUTPUT_TOKENS || process.env.OPENAI_MAX_TOKENS),
     reasoningEffort: emptyToUndefined(process.env.REASONING_EFFORT),
     ollamaBaseUrl: emptyToUndefined(process.env.OLLAMA_BASE_URL),
     haUrl: process.env.HA_URL,

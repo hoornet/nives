@@ -1,6 +1,6 @@
 {
   "name": "@home-mind/server",
-  "version": "0.21.3",
+  "version": "0.21.4",
   "description": "Home Mind API server - AI assistant with cognitive memory for Home Assistant",
   "type": "module",
   "main": "dist/index.js",

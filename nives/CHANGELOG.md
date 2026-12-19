@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.12.4
+
+- **Ask about your home's history by voice and get an answer.** Questions across several sensors, such as "which room was the most humid this week?", often ended with Nives saying it had run out of room. It now has enough room to think first, and spoken answers stay short.
+- **Tell Nives many things at once and it remembers them all.** When one message held a long list of facts, Nives could fail to save any of them.
+- If you use a local model with a small context window and it now refuses requests as too long, set a lower Maximum Answer Length.
+- Home Assistant will ask for one restart, as with every update. Server 0.21.4.
+
 ## 2.12.3
 
 - **Nives's long-term memory now holds only the facts it remembers about you and your home.** Until now, Nives passed each message to its memory engine to look for related memories, and the engine sometimes kept a message itself. Such messages didn't show up among your memories, and asking Nives to forget something didn't remove them. Nives no longer passes your messages on, and removes the ones that were kept when the add-on starts. The memories Nives lists for you stay. Older Home Assistant backups and the memory engine's own files can still hold traces of removed messages.

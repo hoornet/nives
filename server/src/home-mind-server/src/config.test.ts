@@ -29,6 +29,8 @@ describe("loadConfig", () => {
     delete process.env.SHODH_URL;
     delete process.env.SHODH_API_KEY;
     delete process.env.MEMORY_TOKEN_LIMIT;
+    delete process.env.MAX_OUTPUT_TOKENS;
+    delete process.env.OPENAI_MAX_TOKENS;
     delete process.env.CUSTOM_PROMPT;
 
     vi.resetModules();
@@ -43,6 +45,11 @@ describe("loadConfig", () => {
     const mod = await import("./config.js");
     return mod.loadConfig();
   }
+
+  it("lets OPENAI_MAX_TOKENS through when MAX_OUTPUT_TOKENS is empty, as Docker Compose sends it", async () => {
+    Object.assign(process.env, BASE_ENV, { MAX_OUTPUT_TOKENS: "", OPENAI_MAX_TOKENS: "3000" });
+    expect((await loadConfigFresh()).maxOutputTokens).toBe(3000);
+  });
 
   it("loads with valid base config and defaults", async () => {
     Object.assign(process.env, BASE_ENV);
