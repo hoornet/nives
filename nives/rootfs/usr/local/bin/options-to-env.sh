@@ -255,6 +255,9 @@ write_env "HA_TOKEN" "$SUPERVISOR_TOKEN"
 # --- Shodh Memory (internal, always localhost) ---
 write_env "SHODH_URL" "http://127.0.0.1:3030"
 write_env "SHODH_API_KEY" "$SHODH_KEY"
+# This Shodh runs inside the add-on and serves nobody else, so the server may
+# remove entries in it that are not facts it stored.
+write_env "SHODH_DEDICATED" "true"
 
 # --- API auth ---
 #

@@ -11,11 +11,7 @@ export interface IMemoryStore {
   // Fact operations
   /** Up to `limit` facts (default 100, what a prompt ever uses); pass more to read a whole bucket. */
   getFacts(userId: string, limit?: number): Promise<Fact[]>;
-  getFactsWithinTokenLimit(
-    userId: string,
-    maxTokens: number,
-    currentContext?: string
-  ): Promise<Fact[]>;
+  getFactsWithinTokenLimit(userId: string, maxTokens: number): Promise<Fact[]>;
   addFact(
     userId: string,
     content: string,
