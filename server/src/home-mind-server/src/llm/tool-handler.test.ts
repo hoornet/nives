@@ -963,6 +963,24 @@ describe("extractAndStoreFacts", () => {
       expect(await learnAfter(purge, "The user's dog is called Fido")).toEqual(["User's dog is called Bruno"]);
     });
 
+    it("learns an earlier value again when the user goes back to it while confirming", async () => {
+      const at = (degrees: number) => `User prefers ${degrees}°C in the evening`;
+      const learnsOnYes = async (message: string, forgetTargets: string[]) => {
+        await store.clearUserFacts("user-1");
+        const [old] = await store.addFacts("user-1", [{ content: at(20), category: "preference" }]);
+        const [id] = await store.addFacts("user-1", [{ content: at(22), category: "preference", replaces: [old] }]);
+        const since = store.mark();
+        await store.deleteFact("user-1", id);
+        vi.mocked(extractor.extract).mockResolvedValue([{ content: at(20), category: "preference" }]);
+        await extractAndStoreFacts(store, extractor, 3000, "user-1", message, "resp", forgetTargets, since);
+        return (await store.getFacts("user-1")).map((f) => f.content);
+      };
+      expect(await learnsOnYes("yes, I like it at 20 again", [at(22)])).toEqual([at(20)]);
+      expect(await learnsOnYes("yes, forget it", [at(22)])).toEqual([]);
+      // Said in a turn from before the forgetting, which only now gets to learn.
+      expect(await learnsOnYes("I like it at 20", [])).toEqual([]);
+    });
+
     it("stores nothing it learned before the earlier memories arrived", async () => {
       store.importPending = true;
       const arrive = () =>

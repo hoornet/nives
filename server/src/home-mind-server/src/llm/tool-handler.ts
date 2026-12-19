@@ -17,6 +17,7 @@ import {
   contentSimilarity,
   factKey,
   looksLikeRelearn,
+  saysAgain,
   MATCH_THRESHOLD,
 } from "../memory/fact-resolution.js";
 import type { Fact } from "../memory/types.js";
@@ -684,7 +685,10 @@ export async function extractAndStoreFacts(
     console.log(`[memory] Learned nothing for ${userId}: the memory was cleared or moved meanwhile`);
     return 0;
   }
-  const targets = [...forgetTargets, ...gone];
+  const targets = [
+    ...forgetTargets,
+    ...gone.filter((earlier) => !forgetTargets.some((target) => saysAgain(earlier, target, userMessage))),
+  ];
   const survivors =
     targets.length === 0
       ? kept

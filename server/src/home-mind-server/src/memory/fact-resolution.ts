@@ -135,6 +135,18 @@ export function looksLikeRelearn(candidate: string, forgotten: string, userMessa
   return !swapsWord(candidate, forgotten, userMessage);
 }
 
+/**
+ * Did the user say again, in this message, what sets an earlier version of the
+ * `forgotten` fact apart from it? "Yes, forget it. I like it at 20 again" goes
+ * back to the 20 that 22 once replaced, though that version was deleted too.
+ */
+export function saysAgain(earlier: string, forgotten: string, userMessage: string): boolean {
+  const now = tokenSet(normalizeFactContent(forgotten));
+  const said = tokenSet(normalizeFactContent(userMessage));
+  const different = [...tokenSet(normalizeFactContent(earlier))].filter((word) => !now.has(word));
+  return different.length > 0 && different.every((word) => said.has(word));
+}
+
 /** Does one sentence have another word where the other has `x`, between the same neighbours? */
 function swapsWord(a: string, b: string, userMessage: string): boolean {
   const names = new Set(

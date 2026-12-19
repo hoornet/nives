@@ -35,6 +35,15 @@ describe("FactExtractor", () => {
     expect(facts[0].content).toBe("User prefers 22°C");
   });
 
+  it("keeps only real ids of the facts to replace", async () => {
+    const text = JSON.stringify([
+      { content: "User prefers 22°C", category: "preference", replaces: ["old-1", { id: "x" }, true, null] },
+    ]);
+    mockCreate.mockResolvedValue({ content: [{ type: "text", text }] });
+
+    expect((await extractor.extract("I like 22°C", "Noted."))[0].replaces).toEqual(["old-1"]);
+  });
+
   it("reads past a leading thinking block", async () => {
     mockCreate.mockResolvedValue({
       content: [

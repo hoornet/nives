@@ -107,7 +107,7 @@ describe("OpenAIFactExtractor", () => {
               {
                 content: "New pref",
                 category: "preference",
-                replaces: ["old-1", "old-2"],
+                replaces: ["old-1", { id: "x" }, true, "old-2"],
               },
             ]),
           },

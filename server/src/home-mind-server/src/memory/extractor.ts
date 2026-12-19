@@ -85,7 +85,7 @@ ${JSON.stringify(factsJson, null, 2)}`;
           content: f.content,
           category: f.category,
           confidence: typeof f.confidence === "number" ? f.confidence : undefined,
-          replaces: Array.isArray(f.replaces) ? f.replaces : [],
+          replaces: Array.isArray(f.replaces) ? f.replaces.filter((id: unknown) => typeof id === "string") : [],
         }));
     } catch (error) {
       // Log but don't fail - extraction is best-effort
