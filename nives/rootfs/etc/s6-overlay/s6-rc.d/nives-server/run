@@ -72,18 +72,10 @@ Nives Cloud closed on 1 December 2026, so Nives now always runs on your own key.
     exec sleep infinity
 fi
 
-echo "[server] Waiting for Shodh Memory to be ready..."
-for i in $(seq 1 30); do
-    if curl -sf http://127.0.0.1:3030/health > /dev/null 2>&1; then
-        echo "[server] Shodh is healthy"
-        break
-    fi
-    if [ "$i" -eq 30 ]; then
-        echo "[server] ERROR: Shodh did not become healthy after 30s"
-        exit 1
-    fi
-    sleep 1
-done
+# The server starts Shodh itself while it moves earlier memories. One left over
+# from a server that was killed during the move would keep the data locked.
+# Match it the way memory/shodh-import.ts starts it.
+pkill -KILL -f '^/usr/local/bin/shodh server' 2>/dev/null || true
 
 echo "[server] Starting Nives server on port 3100..."
 cd /opt/nives

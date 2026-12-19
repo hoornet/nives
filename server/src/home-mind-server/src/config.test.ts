@@ -3,8 +3,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 const BASE_ENV = {
   HA_URL: "http://localhost:8123",
   HA_TOKEN: "test-token",
-  SHODH_URL: "http://localhost:3030",
-  SHODH_API_KEY: "test-shodh-key",
   ANTHROPIC_API_KEY: "test-anthropic-key",
 } as const;
 
@@ -28,6 +26,8 @@ describe("loadConfig", () => {
     delete process.env.HA_SKIP_TLS_VERIFY;
     delete process.env.SHODH_URL;
     delete process.env.SHODH_API_KEY;
+    delete process.env.SHODH_STORAGE;
+    delete process.env.MEMORY_DB_PATH;
     delete process.env.MEMORY_TOKEN_LIMIT;
     delete process.env.MAX_OUTPUT_TOKENS;
     delete process.env.OPENAI_MAX_TOKENS;
@@ -62,8 +62,7 @@ describe("loadConfig", () => {
     expect(config.llmModel).toBe("claude-haiku-5-5");
     expect(config.haUrl).toBe("http://localhost:8123");
     expect(config.haToken).toBe("test-token");
-    expect(config.shodhUrl).toBe("http://localhost:3030");
-    expect(config.shodhApiKey).toBe("test-shodh-key");
+    expect(config.memoryDbPath).toBe("/data/memory.db");
     expect(config.memoryTokenLimit).toBe(3000);
   });
 
@@ -168,28 +167,12 @@ describe("loadConfig", () => {
     expect(exitSpy).toHaveBeenCalledWith(1);
   });
 
-  it("exits when SHODH_URL is missing", async () => {
-    Object.assign(process.env, BASE_ENV);
-    delete process.env.SHODH_URL;
-
-    const exitSpy = vi
-      .spyOn(process, "exit")
-      .mockImplementation(() => { throw new Error("exit"); });
-
-    await expect(loadConfigFresh()).rejects.toThrow("exit");
-    expect(exitSpy).toHaveBeenCalledWith(1);
-  });
-
-  it("exits when SHODH_API_KEY is missing", async () => {
-    Object.assign(process.env, BASE_ENV);
-    delete process.env.SHODH_API_KEY;
-
-    const exitSpy = vi
-      .spyOn(process, "exit")
-      .mockImplementation(() => { throw new Error("exit"); });
-
-    await expect(loadConfigFresh()).rejects.toThrow("exit");
-    expect(exitSpy).toHaveBeenCalledWith(1);
+  it("takes empty settings for the earlier memory as not set, as Docker Compose sends them", async () => {
+    Object.assign(process.env, BASE_ENV, { SHODH_URL: "", SHODH_API_KEY: "", SHODH_STORAGE: "", MEMORY_DB_PATH: "" });
+    const config = await loadConfigFresh();
+    expect(config.shodhUrl).toBeUndefined();
+    expect(config.shodhStorage).toBeUndefined();
+    expect(config.memoryDbPath).toBe("/data/memory.db");
   });
 
   it("accepts custom port", async () => {

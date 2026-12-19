@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.13.0
+
+- **Nives keeps its memories in a database of its own.** Your memories move over by themselves the first time this version starts, usually within seconds, and Nives goes on remembering everything it knew. Conversations, settings and automations stay as they are.
+- **Nives finds the right memory, also when it has a lot of them.** Up to about 300 short memories now go along with every question, where it used to be 100 at most. Past that, Nives picks the ones that share words with what you asked, also when the endings differ, as they do in Slovenian.
+- **The add-on is lighter.** In our test it needed about a third of the RAM, and the separate memory engine no longer runs in the background.
+- **Small corrections stick.** Changing one short word in a longer memory, such as a pet's name, now replaces that memory.
+- **Forgetting is thorough.** When you ask Nives to forget something, it is deleted at once, with its earlier versions. When you correct something, the earlier version is no longer used and is deleted after 30 days.
+- The data of the earlier memory engine stays in the add-on's folder for 30 days after the move and is then deleted. Until then it can still hold a memory you have since asked Nives to forget. Clearing the whole memory deletes it at once.
+- If moving the memories doesn't work at the first try, Home Assistant shows a notification and Nives tries again every 10 minutes. Until then it controls your home as usual, without its memories.
+- Home Assistant will ask for one restart, as with every update. Server 0.22.0.
+
 ## 2.12.4
 
 - **Ask about your home's history by voice and get an answer.** Questions across several sensors, such as "which room was the most humid this week?", often ended with Nives saying it had run out of room. It now has enough room to think first, and spoken answers stay short.

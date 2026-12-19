@@ -279,7 +279,8 @@ export function clearIdentity(conversationId: string, toolName: string, identity
 /** Drop ALL of a conversation's pending previews (e.g. the user changed their mind). */
 export function clearConfirmation(conversationId: string): void {
   for (const [key, entry] of pending) {
-    if (entry.conversationId === conversationId) pending.delete(key);
+    // A memory's previews also carry whose memory it is, after a NUL.
+    if (entry.conversationId.split("\u0000")[0] === conversationId) pending.delete(key);
   }
 }
 

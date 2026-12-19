@@ -13,8 +13,8 @@ export interface Fact {
   category: FactCategory;
   confidence: number;
   createdAt: Date;
-  lastUsed: Date;
-  useCount: number;
+  /** When it was last told, which is later than createdAt if it came up again. */
+  confirmedAt: Date;
 }
 
 export interface ExtractedFact {

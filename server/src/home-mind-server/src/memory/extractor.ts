@@ -60,7 +60,14 @@ ${JSON.stringify(factsJson, null, 2)}`;
       const cleaned = text.replace(/^```(?:json)?\s*\n?/i, "").replace(/\n?```\s*$/i, "").trim();
 
       // Parse JSON response
-      const facts = JSON.parse(cleaned);
+      let facts: unknown;
+      try {
+        facts = JSON.parse(cleaned);
+      } catch {
+        // Not the error itself: it quotes the answer, which holds what the user said.
+        console.warn(`Fact extractor: the answer is not valid JSON (${cleaned.length} characters)`);
+        return [];
+      }
 
       if (!Array.isArray(facts)) {
         return [];
@@ -78,7 +85,7 @@ ${JSON.stringify(factsJson, null, 2)}`;
           content: f.content,
           category: f.category,
           confidence: typeof f.confidence === "number" ? f.confidence : undefined,
-          replaces: Array.isArray(f.replaces) ? f.replaces : [],
+          replaces: Array.isArray(f.replaces) ? f.replaces.filter((id: unknown) => typeof id === "string") : [],
         }));
     } catch (error) {
       // Log but don't fail - extraction is best-effort

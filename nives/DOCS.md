@@ -17,10 +17,7 @@ Nives is in early access. It's a convenience assistant for everyday things — a
 
 ## How It Works
 
-Nives bundles two services in one add-on:
-
-- **Nives Server** — AI conversation engine that understands your smart home. Connects to Home Assistant automatically — no URL or token needed.
-- **Shodh Memory** — Long-term memory engine. Remembers your preferences, routines, and device configurations across conversations.
+The add-on runs one service, the Nives server. It understands your smart home, connects to Home Assistant automatically (no URL or token needed), and remembers your preferences, routines and device configurations across conversations.
 
 ## What Nives Can Do
 
@@ -249,11 +246,33 @@ memory is still there as it was when you upgraded.
 
 ---
 
+### What Nives remembers
+
+Nives picks up lasting facts from your conversations: preferences, routines,
+names, what is normal for your home. You can ask what it remembers, correct it,
+or ask it to forget something.
+
+- **With many memories, Nives picks the ones that fit your question.** Up to
+  about 300 short memories go along with every request. Past that, the ones that
+  share words with what you said go first, then the most recent.
+- **A corrected memory is replaced.** The earlier version is no longer used and
+  is deleted after 30 days.
+- **A forgotten memory is deleted at once**, with its earlier versions. Backups
+  made before that still hold it.
+
+**Upgrading from 2.12 or earlier.** Nives moves your memories to its new
+database the first time the new version starts, usually within seconds. The old
+data stays in the add-on's folder for 30 days and is then deleted, so until then
+it can still hold a memory you have since asked Nives to forget. Clearing the
+whole memory deletes the old data at once too.
+If you restore an older version of the add-on, it has the memories from before
+the upgrade, not what Nives learned since.
+
 ## Data & Privacy
 
 **Stored on your device, always:**
 - Conversations in `/data/conversations.db`
-- Memories in `/data/shodh/`
+- Memories in `/data/memory.db`
 - No telemetry
 
 Nothing is stored anywhere else — there is no copy of your memories or your home on our side.
@@ -275,7 +294,7 @@ It goes to whichever provider's key you entered, and we're not in the path at al
 - **Nives doesn't appear in Voice assistants**: Restart Home Assistant Core once after the add-on starts — there should be a notification (or, after updates, a repair under Settings > Repairs) reminding you.
 - **Nives forgot something you told it**: look in the add-on log for a line starting with `[memory] Memory bucket`. It appears when a request used an empty memory while another one holds facts, which means **Shared memory** is off (see [One memory for the whole household](#one-memory-for-the-whole-household)) or a script is choosing its own memory name.
 - **Slow responses**: LLM responses can take 10–60 seconds depending on the model and tool usage. This is normal.
-- **High memory usage**: Shodh Memory has a known memory leak. The add-on includes a watchdog that restarts it automatically when it exceeds 512 MB.
+- **A notification says Nives hasn't moved its memories yet**: after an upgrade from 2.12 or earlier, moving them didn't work at the first try. Nothing is lost, and Nives tries again every 10 minutes. Restart the add-on if the notification stays, and [tell us](https://github.com/hoornet/nives/issues) if that doesn't help; the line starting with `[memory] Could not move` in the add-on's log says why.
 
 ## Support
 

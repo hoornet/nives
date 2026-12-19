@@ -25,8 +25,8 @@ type Notifier = Pick<HomeAssistantClient, "callService">;
  * error here means Home Assistant could not be reached or refused the call.
  * Let it through: the scheduler retries, and an old notice is not left behind.
  */
-export async function clearStartupNotices(ha: Notifier): Promise<void> {
-  for (const id of NOTIFICATIONS_TO_CLEAR) {
+export async function clearStartupNotices(ha: Notifier, more: string[] = []): Promise<void> {
+  for (const id of [...NOTIFICATIONS_TO_CLEAR, ...more]) {
     await ha.callService("persistent_notification", "dismiss", undefined, { notification_id: id });
   }
 }
@@ -37,13 +37,14 @@ export async function clearStartupNotices(ha: Notifier): Promise<void> {
  */
 export function scheduleClearStartupNotices(
   ha: Notifier,
-  { delayMs = 60_000, retryMs = 300_000, attempts = 6 } = {}
+  /** `more`: other ids to clear, asked for at the time. */
+  { delayMs = 60_000, retryMs = 300_000, attempts = 6, more = (): string[] => [] } = {}
 ): () => void {
   let timer: NodeJS.Timeout | null = null;
   let left = attempts;
   const run = () => {
     left--;
-    clearStartupNotices(ha).catch((err) => {
+    clearStartupNotices(ha, more()).catch((err) => {
       console.warn(`[notices] Could not clear old Home Assistant notifications: ${String(err)}`);
       if (left > 0) timer = setTimeout(run, retryMs);
     });

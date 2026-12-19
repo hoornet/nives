@@ -61,6 +61,8 @@ describe("LLMClient (Anthropic engine)", () => {
 
     memory = {
       getFactsWithinTokenLimit: vi.fn().mockResolvedValue([]),
+      mark: () => 0,
+      goneSince: () => [],
     } as unknown as IMemoryStore;
     const conversations = {
       getConversationHistory: vi.fn().mockReturnValue([]),
@@ -88,12 +90,12 @@ describe("LLMClient (Anthropic engine)", () => {
     );
   });
 
-  it("asks the memory for facts without handing it the message", async () => {
+  it("asks the memory for the facts that match the message", async () => {
     mockStream.mockReturnValue(
       finalMessage({ content: [{ type: "text", text: "Hello" }] })
     );
     await engine.chat({ message: "Hi", userId: "u" });
-    expect(vi.mocked(memory.getFactsWithinTokenLimit).mock.calls).toEqual([["u", 1500]]);
+    expect(vi.mocked(memory.getFactsWithinTokenLimit).mock.calls).toEqual([["u", 1500, "Hi"]]);
   });
 
   it("uses the shared ceiling by default", async () => {

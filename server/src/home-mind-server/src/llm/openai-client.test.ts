@@ -74,6 +74,8 @@ describe("OpenAIChatEngine", () => {
 
     memory = {
       getFactsWithinTokenLimit: vi.fn().mockResolvedValue([]),
+      mark: () => 0,
+      goneSince: () => [],
     } as unknown as IMemoryStore;
 
     conversations = {
@@ -112,12 +114,12 @@ describe("OpenAIChatEngine", () => {
     vi.clearAllMocks();
   });
 
-  it("asks the memory for facts without handing it the message", async () => {
+  it("asks the memory for the facts that match the message", async () => {
     mockCreate.mockResolvedValue(
       makeStream([{ choices: [{ delta: { content: "Hello" }, finish_reason: "stop" }] }])
     );
     await engine.chat({ message: "Hi", userId: "u" });
-    expect(vi.mocked(memory.getFactsWithinTokenLimit).mock.calls).toEqual([["u", 1500]]);
+    expect(vi.mocked(memory.getFactsWithinTokenLimit).mock.calls).toEqual([["u", 1500, "Hi"]]);
   });
 
   it("accumulates text from stream deltas", async () => {
@@ -803,10 +805,12 @@ describe("OpenAIChatEngine", () => {
     expect(extractAndStoreFacts).toHaveBeenCalledWith(
       memory,
       extractor,
+      1500,
       "user-1",
       "Remember I like 22°C",
       "Response",
-      undefined // no forget_memory in this turn → nothing to filter out
+      undefined, // no forget_memory in this turn → nothing to filter out
+      0 // the memory's mark from when the turn began
     );
   });
 
@@ -1072,10 +1076,12 @@ describe("OpenAIChatEngine", () => {
       expect(extractAndStoreFacts).toHaveBeenCalledWith(
         memory,
         extractor,
+        1500,
         "user-1",
         "forget that my name is X",
         "Shall I forget it?",
-        ["User's name is X"]
+        ["User's name is X"],
+        0
       );
     });
 
@@ -1090,7 +1096,7 @@ describe("OpenAIChatEngine", () => {
       await engine.chat({ message: "Hello", userId: "user-1" });
 
       expect(extractAndStoreFacts).toHaveBeenCalledWith(
-        memory, extractor, "user-1", "Hello", "Hi", undefined
+        memory, extractor, 1500, "user-1", "Hello", "Hi", undefined, 0
       );
     });
 
@@ -1181,7 +1187,7 @@ describe("stream events: turn boundaries and the long-lookup heads-up", () => {
       memoryTokenLimit: 1500,
       logLevel: "info",
     } as Config;
-    const memory = { getFactsWithinTokenLimit: vi.fn().mockResolvedValue([]) } as unknown as IMemoryStore;
+    const memory = { getFactsWithinTokenLimit: vi.fn().mockResolvedValue([]), mark: () => 0 } as unknown as IMemoryStore;
     const conversations = {
       getConversationHistory: vi.fn().mockReturnValue([]),
       storeMessage: vi.fn(),
@@ -1275,7 +1281,7 @@ const build = (baseUrl?: string) => {
     memoryTokenLimit: 1500,
     logLevel: "info",
   } as Config;
-  const memory = { getFactsWithinTokenLimit: vi.fn().mockResolvedValue([]) } as unknown as IMemoryStore;
+  const memory = { getFactsWithinTokenLimit: vi.fn().mockResolvedValue([]), mark: () => 0 } as unknown as IMemoryStore;
   const conversations = {
     getConversationHistory: vi.fn().mockReturnValue([]),
     storeMessage: vi.fn(),

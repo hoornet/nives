@@ -10,7 +10,8 @@ import { mountJsonBody } from "./api/json-body.js";
 // Read version from package.json
 const require = createRequire(import.meta.url);
 const { version } = require("../package.json");
-import { ShodhMemoryStore } from "./memory/shodh-client.js";
+import { SqliteMemoryStore } from "./memory/sqlite-store.js";
+import { IMPORT_FAILED_NOTIFICATION_ID, moveShodhMemories, removeOldShodhData } from "./memory/shodh-import.js";
 import { createConversationStore } from "./memory/conversation-factory.js";
 import { MERGE_MARKER_FILENAME } from "./memory/shared-memory.js";
 import { HomeAssistantClient } from "./ha/client.js";
@@ -32,26 +33,8 @@ const config = loadConfig();
 // Initialize components
 console.log("Initializing Home Mind API...");
 
-// Initialize Shodh memory store (required)
-console.log(`  Connecting to Shodh Memory: ${config.shodhUrl}`);
-const memory = new ShodhMemoryStore({
-  baseUrl: config.shodhUrl,
-  apiKey: config.shodhApiKey,
-  dedicated: config.shodhDedicated,
-});
-
-// Verify Shodh is available
-const healthy = await memory.isHealthy();
-if (!healthy) {
-  console.error("ERROR: Shodh Memory is not available at", config.shodhUrl);
-  console.error("Please ensure Shodh is running before starting Home Mind.");
-  process.exit(1);
-}
-console.log("  ✓ Memory store: Shodh Memory (cognitive, semantic search)");
-// Not awaited: a slow or failing clean-up must not hold up answering.
-memory.removeForeignEntries().catch((err) => {
-  console.warn(`[memory] Could not check for leftover entries; trying again at the next start: ${String(err)}`);
-});
+const memory = new SqliteMemoryStore(config.memoryDbPath);
+console.log(`  ✓ Memory store: ${config.memoryDbPath}`);
 
 // Initialize conversation store
 const conversations = createConversationStore(config);
@@ -69,6 +52,11 @@ const exposure = new AssistExposure(() =>
 
 const ha = new HomeAssistantClient(config, config.toolsFromExposed ? exposure : undefined);
 console.log(`  Home Assistant: ${config.haUrl}`);
+
+// Before anything can be asked: an empty memory that learns would be wrong
+// once the earlier memories arrive.
+const cancelMemoryMove = await moveShodhMemories(memory, ha, config);
+
 console.log(
   `  Tools: ${
     config.toolsFromExposed
@@ -162,15 +150,15 @@ const mergeMarkerPath =
     : undefined;
 
 // Mount API routes
-app.use("/api", createRouter(llm, memory, "shodh", version, config.customPrompt, conversations, stt ?? undefined, tts ?? undefined, config.ttsLanguage, mergeMarkerPath));
+app.use("/api", createRouter(llm, memory, version, config.customPrompt, conversations, stt ?? undefined, tts ?? undefined, config.ttsLanguage, mergeMarkerPath));
 
 // Root endpoint
 app.get("/", (_req, res) => {
   res.json({
     name: "Home Mind Server",
     version,
-    description: "Home Assistant AI with cognitive memory for voice integration",
-    memoryBackend: "shodh",
+    description: "Home Assistant AI with long-term memory for voice integration",
+    memoryBackend: "sqlite",
     conversationStorage: config.conversationStorage,
     endpoints: {
       chat: "POST /api/chat",
@@ -196,7 +184,7 @@ app.listen(config.port, (error?: Error) => {
 ├─────────────────────────────────────────┤
 │  Port: ${config.port.toString().padEnd(33)}│
 │  LLM: ${(config.llmProvider + "/" + config.llmModel).substring(0, 32).padEnd(32)}│
-│  Memory: Shodh (cognitive)              │
+│  Memory: ${config.memoryDbPath.substring(0, 30).padEnd(30)}│
 │  Conversations: ${config.conversationStorage.padEnd(23)}│
 │  HA URL: ${config.haUrl.substring(0, 30).padEnd(30)}│
 │  Log Level: ${config.logLevel.padEnd(27)}│
@@ -207,12 +195,18 @@ Ready to accept requests at http://localhost:${config.port}
 });
 
 // Start periodic memory cleanup
-const cleanupJob = new MemoryCleanupJob(memory, conversations, config.memoryCleanupIntervalHours);
+const cleanupJob = new MemoryCleanupJob(memory, conversations, config.memoryCleanupIntervalHours, async () => {
+  if (config.shodhStorage) await removeOldShodhData(memory, config.shodhStorage);
+});
 cleanupJob.start();
 
 // Clear the no-key notice, now that the server runs, and notices left by
 // earlier versions.
-const cancelClearNotices = scheduleClearStartupNotices(ha);
+// The one about moving memories may be left from a run that ended before it
+// could clear it.
+const cancelClearNotices = scheduleClearStartupNotices(ha, {
+  more: () => (memory.importPending ? [] : [IMPORT_FAILED_NOTIFICATION_ID]),
+});
 
 // With the tools bounded, a home that exposes nothing gives the assistant
 // nothing to reach; tell the user why rather than leave Nives looking broken.
@@ -224,6 +218,7 @@ const cancelExposureNotice = config.toolsFromExposed
 process.on("SIGTERM", () => {
   console.log("Shutting down...");
   cleanupJob.stop();
+  cancelMemoryMove();
   cancelClearNotices();
   cancelExposureNotice();
   conversations.close();
@@ -234,6 +229,7 @@ process.on("SIGTERM", () => {
 process.on("SIGINT", () => {
   console.log("Shutting down...");
   cleanupJob.stop();
+  cancelMemoryMove();
   cancelClearNotices();
   cancelExposureNotice();
   conversations.close();

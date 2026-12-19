@@ -5,8 +5,8 @@ This file provides guidance to Claude Code when working with code in this reposi
 ## What This Is
 
 **Nives** is a Home Assistant add-on that bundles a complete AI assistant into a one-click install. It packages:
-- A conversation server (Node.js/Express, hard fork of `home-mind`) — AI conversation engine with HA tool integration
-- **Shodh Memory** (Rust) — Cognitive memory with semantic search, Hebbian learning, and natural decay
+- A conversation server (Node.js/Express, hard fork of `home-mind`) — AI conversation engine with HA tool integration and a long-term memory in SQLite
+- The HA integration that connects it to Assist
 
 Nives is distributed as a single HA add-on. Users install it from the add-on store, add their own API key (BYOK), and get a working AI assistant for their smart home. Nives Cloud, the managed option, closed on 2026-12-01; the add-on runs on the user's own key only.
 
@@ -38,13 +38,12 @@ HA Supervisor
   └── Nives Add-on (single Docker container)
         ├── s6-overlay (process supervisor)
         │   ├── init-options (oneshot) — reads /data/options.json → env vars
-        │   ├── shodh (longrun) — Shodh Memory on port 3030
         │   ├── nives-server (longrun) — Node.js conversation server on port 3100
-        │   └── shodh-watchdog (longrun) — memory leak monitor
+        │   └── install-integration, discovery (oneshots)
         └── /data (persistent volume)
-              ├── .shodh_key — auto-generated API key
-              ├── shodh/ — Shodh data directory
-              └── conversations.db — SQLite conversation history
+              ├── memory.db — long-term memory (SQLite)
+              ├── conversations.db — SQLite conversation history
+              └── shodh/ — memories from before 2.13, kept for 30 days after the move
 
 HA Core
   └── Nives integration (companion, auto-installed by add-on)
@@ -57,7 +56,7 @@ HA Core
 2. HA Supervisor writes `/data/options.json`
 3. `init-options` oneshot runs `options-to-env.sh`
 4. Script maps options to env vars in `/var/run/s6/container_environment/`
-5. `shodh` and `nives-server` services start with those env vars
+5. The `nives-server` service starts with those env vars
 6. Server's existing `loadConfig()` reads env vars — **zero server code changes**
 
 ### Keys
@@ -88,7 +87,7 @@ repository.yaml                    # HA add-on repository metadata
 nives/
   config.yaml                      # Add-on manifest (options schema, capabilities)
   build.json                       # Architecture + build args
-  Dockerfile                       # Multi-stage: Shodh binary + Node.js build + runtime
+  Dockerfile                       # Multi-stage: Node.js build + runtime, and the Shodh binary for the move
   DOCS.md                          # Shown in HA UI
   CHANGELOG.md
   CLAUDE.md                        # This file
@@ -97,9 +96,7 @@ nives/
   rootfs/
     etc/s6-overlay/s6-rc.d/        # s6 service definitions
       init-options/                # Oneshot: options.json → env vars
-      shodh/                       # Longrun: Shodh Memory server
-      nives-server/                # Longrun: Node.js conversation server (depends on shodh)
-      shodh-watchdog/              # Longrun: RSS monitor, restarts shodh if >512MB
+      nives-server/                # Longrun: Node.js conversation server
       install-integration/         # Oneshot: copies HA integration into /config
       discovery/                   # Oneshot: announces add-on to Supervisor
       user/contents.d/             # Bundle definition (which services to start)
@@ -110,51 +107,22 @@ server/                            # Vendored conversation server source (hard f
 archive/                           # Cold storage for retired snapshots (e.g. legacy integration tarball)
 ```
 
-## Shodh Memory
+## Long-term memory
 
-### What It Does
+One SQLite file, `/data/memory.db`, written by the server itself (`server/src/home-mind-server/src/memory/sqlite-store.ts`). See `server/CLAUDE.md`, "Memory Architecture".
 
-Shodh is a Rust-based semantic memory server. It stores facts about the user (preferences, routines, device info) and retrieves them via vector similarity search. Features:
-- Built-in ONNX embeddings (MiniLM-L6-v2) — no external embedding service needed
-- Hebbian learning — frequently accessed memories get stronger
-- Natural decay — unused memories fade over time
-- SHA-256 content dedup (v0.1.90+) — identical memories never stored twice
-- REST API on port 3030
+### Moving memories from 2.12 and earlier
 
-### API Used by Server
+Up to 2.12 memories were kept in Shodh Memory, which ran as a service of its own. Its program is still in the image, without its embedding model, for one job: on the first start of 2.13 or later, when `/data/shodh` exists and `memory.db` records no import, the server starts it on a random local port with a key made up for that run, copies every fact of every user id, and stops it (`memory/shodh-import.ts`).
 
-| Endpoint | Method | Purpose |
-|----------|--------|---------|
-| `/health` | GET | Health check |
-| `/api/remember` | POST | Store single fact |
-| `/api/remember/batch` | POST | Batch store |
-| `/api/recall` | POST | Semantic search |
-| `/api/recall/tags` | POST | Tag-based recall |
-| `/api/users`, `/api/list/{user}` | GET | Everything stored, for clearing |
-| `/api/reinforce` | POST | Hebbian learning |
-| `/api/forget/{id}` | DELETE | Delete fact |
+- The copy is one transaction together with its record in `memory.db`, so an add-on killed halfway starts over with nothing written.
+- Until it has worked, chat runs without memories and the store refuses to read, learn, delete, clear or merge. The `nives_memory_move` notification says so, and the server tries again every 10 minutes.
+- `POST /api/memory/:userId/merge` asked for meanwhile is answered at once and runs when the import is done.
+- `/data/shodh` is deleted 30 days after the import, or at once when a memory is cleared.
+- The `nives-server` run script kills a Shodh left over from a server that died during the move, because it would keep the data locked. It matches the command line `shodh-import.ts` uses, so change the two together.
+- People update from any version, so don't remove the importer, the binary or `/api/memory/:userId/merge` because "everyone has updated by now".
 
-**Never send the user's message to Shodh.** Its contextual endpoints (`/api/proactive_context` and the like) can store what they are given. Long-term memory holds the facts we store and nothing else. `SHODH_DEDICATED=true` (set by `options-to-env.sh`) lets the server remove entries without our `home-mind` tag on start.
-
-### Known Issue: Memory Leak
-
-Shodh has a memory leak (github.com/varun29ankuS/shodh-memory/issues/90) — grows to 2GB+ over 24 hours. Mitigations:
-
-1. **Watchdog service** — checks RSS every 4h, SIGTERMs if >512MB; s6 auto-restarts.
-   It matches `/usr/local/bin/shodh server …`, the way the binary is launched, and logs
-   when no matching process is found. Keep the pattern in sync with
-   `s6-rc.d/shodh/run`, because a pattern that matches nothing fails silently.
-2. **`memory: 768` in `config.yaml` — does NOT work.** This is not a key the HA
-   Supervisor recognises, so it is silently ignored; a live add-on reports
-   `memory_limit` equal to the host's total RAM. HA add-on config has no
-   documented container memory-limit option. Do not count this as a guard.
-
-Practically that means the only working mitigation today is the watchdog. If the
-leak resurfaces, the container will grow until the host OOM-kills it.
-
-### Binary Distribution
-
-The official Docker image (`varunshodh/shodh-memory:latest`) is amd64 only. This add-on downloads binaries directly from GitHub release assets which include both `linux-x64` and `linux-arm64`.
+The binary comes from Shodh's GitHub release assets, which include `linux-x64` and `linux-arm64`, pinned by SHA-256.
 
 ## Development
 
@@ -226,7 +194,5 @@ After the version bump is pushed, in order:
 4. `gh release create v<version> --title "…" --notes-file …` — notes written for users, in the CHANGELOG voice, not a diff summary.
 
 Docs-only commits (README, assets) don't need a version bump — no add-on content changed, and bumping would push a pointless update to every user. CI still rebuilds, which is harmless.
-
-**ONNX Runtime comes from Microsoft's NuGet package, not GitHub (since 2.10.1).** The microsoft/onnxruntime repository and its release downloads went offline in November 2026. The build fetches `Microsoft.ML.OnnxRuntime` from nuget.org, checks the package against the SHA-512 nuget.org publishes (`ORT_NUPKG_SHA512`, the catalog's `packageHash`, base64 there, hex here), and then each extracted library against the SHA-256 of the file the GitHub tarball held (`ORT_LIB_SHA256_*`, `ORT_SHARED_SHA256_*`); the NuGet files were compared byte for byte with the 2.10.0 image's before the switch, and the package is author-signed by Microsoft Corporation. On a version bump, take the package hash from nuget.org's catalog and compare the libraries with the previous image's before pinning them.
 
 **A build that fails on a `sha256sum -c` line is the download check working, not a CI flake (since 2.8.9).** Every file `nives/Dockerfile` fetches is pinned by SHA-256 in an `ARG` next to its version. The expected causes are a version bumped without its hash, NodeSource rotating its repository key (`NODESOURCE_KEY_SHA256`, fingerprint `6F71F525282841EEDAF851B42F59B5F99B1BE0B4`), or GitHub regenerating the bashio tag archive. Before changing a hash, get the new value from the publisher: GitHub's release-asset `digest`, the project's `.sha256` file, or Hugging Face's LFS hash. A key that changed with no announcement is the case the check exists for, so don't paste in whatever the failed build computed.

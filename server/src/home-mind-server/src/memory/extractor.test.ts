@@ -35,6 +35,15 @@ describe("FactExtractor", () => {
     expect(facts[0].content).toBe("User prefers 22°C");
   });
 
+  it("keeps only real ids of the facts to replace", async () => {
+    const text = JSON.stringify([
+      { content: "User prefers 22°C", category: "preference", replaces: ["old-1", { id: "x" }, true, null] },
+    ]);
+    mockCreate.mockResolvedValue({ content: [{ type: "text", text }] });
+
+    expect((await extractor.extract("I like 22°C", "Noted."))[0].replaces).toEqual(["old-1"]);
+  });
+
   it("reads past a leading thinking block", async () => {
     mockCreate.mockResolvedValue({
       content: [
@@ -91,8 +100,16 @@ describe("FactExtractor", () => {
     logged.mockRestore();
   });
 
+  it("returns no facts for an answer that isn't JSON, and doesn't log it", async () => {
+    const logged = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockCreate.mockResolvedValue({ content: [{ type: "text", text: "The alarm code is bumblebee" }] });
+    expect(await extractor.extract("The alarm code is bumblebee", "Noted.")).toEqual([]);
+    expect(logged).toHaveBeenCalled();
+    expect(JSON.stringify(logged.mock.calls)).not.toContain("bumblebee");
+  });
+
   it("returns no facts when the reply holds no text", async () => {
-    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const logged = vi.spyOn(console, "warn").mockImplementation(() => {});
     mockCreate.mockResolvedValue({
       content: [{ type: "thinking", thinking: "", signature: "sig" }],
     });

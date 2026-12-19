@@ -104,12 +104,14 @@ export class OpenAIChatEngine implements IChatEngine {
     const turnId = randomUUID(); // nonce for this turn — powers the automation confirmation gate
     // ONE shared context for the whole turn — forget_memory writes
     // suppressExtraction back onto it, so per-call literals would drop the flag.
+    const memoryMark = this.memory.mark();
     const toolCtx: ToolContext = { conversationId, turnId, userId, memory: this.memory };
 
     // 1. Load user's memory
     const facts = await this.memory.getFactsWithinTokenLimit(
       userId,
-      this.config.memoryTokenLimit
+      this.config.memoryTokenLimit,
+      message
     );
     const factContents = facts.map((f) => f.content);
     if (this.config.logLevel === "debug") {
@@ -204,7 +206,7 @@ export class OpenAIChatEngine implements IChatEngine {
           args = tc.function.arguments ? JSON.parse(tc.function.arguments) : {};
         } catch {
           console.warn(
-            `[tool] ${tc.function.name} got unparseable arguments: ${tc.function.arguments}`
+            `[tool] ${tc.function.name} got unparseable arguments (${tc.function.arguments.length} characters)`
           );
           return {
             role: "tool" as const,
@@ -254,10 +256,12 @@ export class OpenAIChatEngine implements IChatEngine {
     extractAndStoreFacts(
       this.memory,
       this.extractor,
+      this.config.memoryTokenLimit,
       userId,
       message,
       responseText,
-      toolCtx.forgetTargets
+      toolCtx.forgetTargets,
+      memoryMark
     ).catch((err) => console.error("Fact extraction failed:", err));
 
     // 8. If the model produced no usable response, attach a structured error

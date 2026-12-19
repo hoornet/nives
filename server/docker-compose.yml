@@ -1,44 +1,8 @@
-# Home Mind - Docker Compose
-# AI assistant for Home Assistant with cognitive memory
+# Runs the conversation server on its own, for working on it outside the add-on.
+# Memories are kept in the conversation_data volume; conversations too with
+# CONVERSATION_STORAGE=sqlite.
 
 services:
-  # Shodh Memory - Cognitive memory backend
-  shodh:
-    build:
-      context: ./docker/shodh
-    container_name: home-mind-shodh
-    restart: unless-stopped
-    environment:
-      - SHODH_HOST=0.0.0.0
-      - SHODH_PORT=3030
-      - SHODH_DEV_API_KEY=${SHODH_API_KEY}
-    volumes:
-      - ${SHODH_DATA_PATH:-shodh_data}:/data
-    ports:
-      - "3030:3030"
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:3030/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 5s
-    networks:
-      - home-mind
-
-  # Home Mind App - PWA frontend
-  app:
-    build:
-      context: ../home-mind-app
-      args:
-        VITE_DEFAULT_SERVER_URL: ${VITE_DEFAULT_SERVER_URL:-}
-        VITE_DEFAULT_API_TOKEN: ${VITE_DEFAULT_API_TOKEN:-}
-    container_name: home-mind-app
-    restart: unless-stopped
-    ports:
-      - "${APP_PORT:-4174}:80"
-    networks:
-      - home-mind
-
   # Home Mind Server - API server
   server:
     build:
@@ -63,9 +27,11 @@ services:
       - HA_URL=${HA_URL}
       - HA_TOKEN=${HA_TOKEN}
       - HA_SKIP_TLS_VERIFY=${HA_SKIP_TLS_VERIFY:-false}
-      - SHODH_URL=http://shodh:3030
-      - SHODH_API_KEY=${SHODH_API_KEY}
-      - SHODH_DEDICATED=${SHODH_DEDICATED:-false}
+      - MEMORY_DB_PATH=/data/memory.db
+      # Earlier versions kept memories in a separate Shodh container. With its
+      # key still in .env, they are copied from it at the first start.
+      - SHODH_URL=${SHODH_URL:-${SHODH_API_KEY:+http://shodh:3030}}
+      - SHODH_API_KEY=${SHODH_API_KEY:-}
       - MEMORY_TOKEN_LIMIT=${MEMORY_TOKEN_LIMIT:-3000}
       - MEMORY_CLEANUP_INTERVAL_HOURS=${MEMORY_CLEANUP_INTERVAL_HOURS:-}
       - CONVERSATION_STORAGE=${CONVERSATION_STORAGE:-memory}
@@ -91,9 +57,6 @@ services:
       - TZ=${TZ:-Europe/Prague}
     volumes:
       - conversation_data:/data
-    depends_on:
-      shodh:
-        condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3100/api/health"]
       interval: 30s
@@ -104,8 +67,6 @@ services:
       - home-mind
 
 volumes:
-  shodh_data:
-    driver: local
   conversation_data:
     driver: local
 

@@ -1,5 +1,5 @@
 name: "Nives"
-version: "2.12.4"
+version: "2.13.0"
 slug: "nives"
 description: "AI assistant with cognitive memory for Home Assistant"
 url: "https://github.com/hoornet/nives"
@@ -21,7 +21,6 @@ map:
   - config:rw
 ports:
   3100/tcp: null
-memory: 768
 panel_icon: "mdi:brain"
 options:
   cloud:

@@ -147,7 +147,6 @@ export function healthCapabilities(
 export function createRouter(
   llm: IChatEngine,
   memory: IMemoryStore,
-  memoryBackend: "sqlite" | "shodh" = "sqlite",
   version: string = "0.0.0",
   defaultCustomPrompt?: string,
   conversations?: IConversationStore,
@@ -157,9 +156,7 @@ export function createRouter(
   mergeMarkerPath?: string
 ): Router {
   const router = Router();
-  const checkEmptyBucket = conversations
-    ? createEmptyBucketCheck(memory, conversations)
-    : undefined;
+  const checkEmptyBucket = createEmptyBucketCheck(memory);
 
   /**
    * POST /api/chat
@@ -177,7 +174,7 @@ export function createRouter(
       }
 
       logPersonaSource(parsed.data.customPrompt, defaultCustomPrompt);
-      void checkEmptyBucket?.(parsed.data.userId);
+      void checkEmptyBucket(parsed.data.userId);
 
       // Use streaming internally (no callback = just faster processing)
       const response = await llm.chat({
@@ -211,7 +208,7 @@ export function createRouter(
       }
 
       logPersonaSource(parsed.data.customPrompt, defaultCustomPrompt);
-      void checkEmptyBucket?.(parsed.data.userId);
+      void checkEmptyBucket(parsed.data.userId);
 
       // Set up SSE headers
       res.setHeader("Content-Type", "text/event-stream");
@@ -308,18 +305,23 @@ export function createRouter(
 
   /**
    * POST /api/memory/:userId/merge
-   * One-time copy of every other known user's facts into this user's memory,
+   * One-time copy of every other user's facts into this user's memory,
    * skipping duplicates and leaving the sources untouched (nives#65). The
    * integration calls it on setup when shared memory is on.
    */
   router.post("/memory/:userId/merge", async (req: Request, res: Response) => {
-    if (!conversations) {
-      return res.status(501).json({ error: "Conversation store not available" });
-    }
-
     try {
       const userId = req.params.userId as string;
-      res.json(await mergeMemoryInto(userId, memory, conversations, mergeMarkerPath));
+      // While earlier memories still wait to be moved here there is nothing to
+      // merge yet, and the integration asks only once per setup.
+      if (memory.importPending) {
+        void memory
+          .whenImported()
+          .then(() => mergeMemoryInto(userId, memory, mergeMarkerPath))
+          .catch((err) => console.error("Memory merge error:", err));
+        return res.json({ merged: 0, waiting: true });
+      }
+      res.json(await mergeMemoryInto(userId, memory, mergeMarkerPath));
     } catch (error) {
       console.error("Memory merge error:", error);
       const message = error instanceof Error ? error.message : "Unknown error";
@@ -525,7 +527,7 @@ export function createRouter(
       status: "ok",
       timestamp: new Date().toISOString(),
       version,
-      memoryBackend,
+      memoryBackend: "sqlite",
       ...healthCapabilities(stt, tts, ttsLanguage),
     });
   });

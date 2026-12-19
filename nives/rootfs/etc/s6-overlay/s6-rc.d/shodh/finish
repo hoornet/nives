@@ -1,3 +1,0 @@
-#!/command/with-contenv bash
-echo "[shodh] Process exited with code $1, restarting in 5s..."
-sleep 5

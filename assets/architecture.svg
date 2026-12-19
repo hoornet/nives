@@ -103,11 +103,11 @@
     <text x="124" y="432" font-size="15" font-weight="700" fill="#ecfdf5">Nives add-on</text>
     <text x="124" y="450" font-size="11" fill="#6ee7b7">one container · install from the store, paste a key, done</text>
 
-    <!-- shodh (deepest inside the house) -->
+    <!-- memory (deepest inside the house) -->
     <rect x="92" y="472" width="330" height="92" rx="11" fill="#0b1f19" stroke="#134e39"/>
-    <text x="257" y="497" text-anchor="middle" font-size="12.5" font-weight="600" fill="#a7f3d0">Shodh Memory</text>
-    <text x="257" y="516" text-anchor="middle" font-size="10.5" fill="#94a3b8">semantic recall, not keyword matching</text>
-    <text x="257" y="533" text-anchor="middle" font-size="10.5" fill="#94a3b8">what you use stays strong, the rest fades</text>
+    <text x="257" y="497" text-anchor="middle" font-size="12.5" font-weight="600" fill="#a7f3d0">Memory</text>
+    <text x="257" y="516" text-anchor="middle" font-size="10.5" fill="#94a3b8">preferences, routines, names, what is normal here</text>
+    <text x="257" y="533" text-anchor="middle" font-size="10.5" fill="#94a3b8">correct it any time, and the new version counts</text>
     <text x="257" y="550" text-anchor="middle" font-size="10.5" fill="#94a3b8">ask it to forget, and it forgets</text>
 
     <!-- server (the only thing that talks outward) -->
@@ -152,7 +152,7 @@
     <rect x="880" y="646" width="330" height="120" rx="12" fill="#0b1220" stroke="#334155"/>
     <text x="900" y="670" font-size="11" font-weight="700" fill="#e2e8f0">What crosses that line</text>
     <text x="900" y="691" font-size="10.5" fill="#94a3b8">→ what you just said</text>
-    <text x="900" y="709" font-size="10.5" fill="#94a3b8">→ the few memories relevant to it</text>
+    <text x="900" y="709" font-size="10.5" fill="#94a3b8">→ what it remembers, up to a size limit</text>
     <text x="900" y="727" font-size="10.5" fill="#94a3b8">→ your floors, areas and devices</text>
     <text x="900" y="750" font-size="10.5" fill="#6ee7b7">Never: the memory database itself.</text>
   </g>
