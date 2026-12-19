@@ -53,7 +53,12 @@ export type ResolutionResult =
  * and a full stop. Anything looser would fold "below -5" into "below 5".
  */
 export function factKey(text: string): string {
-  const plain = text.normalize("NFC").toLowerCase().replace(/\s+/gu, " ").trim();
+  const plain = text
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/\s+/gu, " ")
+    .replace(/ ?([^\p{L}\p{M}\p{N} ]) ?/gu, "$1") // "22 °C" and "22°C"
+    .trim();
   return plain.replace(/[.!]+$/u, "").trim() || plain;
 }
 
@@ -137,15 +142,18 @@ function swapsWord(a: string, b: string, userMessage: string): boolean {
   );
   const said = tokenSet(normalizeFactContent(userMessage));
   const [first, second] = [a, b].map((text) => normalizeFactContent(text).split(" "));
+  const times = (word: string, list: string[]) => list.filter((other) => other === word).length;
+  // "in" and "inside" are one word said two ways.
+  const alike = (x: string, y: string) => x.startsWith(y) || y.startsWith(x);
   return first.some(
     (x, i) =>
-      !second.includes(x) &&
+      times(x, first) > times(x, second) &&
       second.some(
         (y, j) =>
-          !first.includes(y) &&
+          times(y, second) > times(y, first) &&
           first[i - 1] === second[j - 1] &&
           first[i + 1] === second[j + 1] &&
-          (names.has(x) || names.has(y) || (said.has(x) && said.has(y)))
+          (names.has(x) || names.has(y) || (said.has(x) && said.has(y) && !alike(x, y)))
       )
   );
 }

@@ -87,7 +87,7 @@ async function alreadyGoneResult(
 }
 
 /** A yes counts only for the person whose memory the preview was about. */
-const gateOf = (conversationId: string, userId: string) => `${conversationId}/${userId}`;
+const gateOf = (conversationId: string, userId: string) => `${conversationId}\u0000${userId}`;
 
 /** Record a memory this turn's forget flow touched, so extraction won't re-learn it. */
 function noteForgetTargets(ctx: ToolContext | undefined, ...contents: string[]): void {
@@ -214,7 +214,8 @@ export async function handleToolCall(
   const logged =
     toolName === "forget_memory"
       ? "(not logged)"
-      : JSON.stringify(input, (key, value) => (key === "code" ? "(not logged)" : value));
+      : // Also inside an automation's parts, which some models send as JSON text.
+        JSON.stringify(input).replace(/(\\*"code\\*"\s*:\s*)(\\*"[^"\\]*\\*"|[^,}\]\s]+)/g, "$1(not logged)");
   console.log(`[tool] ${toolName} called with: ${logged}`);
   // Set once a confirmed automation change is being written to Home Assistant;
   // only a failure after that point hands the confirmation back.

@@ -952,6 +952,17 @@ describe("extractAndStoreFacts", () => {
       expect(await learnAfter(() => {}, "User likes tea in the morning")).toEqual(["User likes tea in the morning"]);
     });
 
+    it("does not bring back the earlier versions of what was forgotten either", async () => {
+      const [old] = await store.addFacts("user-1", [{ content: "User's dog is called Fido", category: "identity" }]);
+      const [id] = await store.addFacts("user-1", [{ content: "User's dog is called Bruno", category: "identity", replaces: [old] }]);
+      expect(await learnAfter(() => store.deleteFact("user-1", id), "The user's dog is called Fido")).toEqual([]);
+
+      const [again] = await store.addFacts("user-1", [{ content: "User's dog is called Fido", category: "identity" }]);
+      await store.addFacts("user-1", [{ content: "User's dog is called Bruno", category: "identity", replaces: [again] }]);
+      const purge = () => store.deleteReplaced("user-1", "user's dog is called fido");
+      expect(await learnAfter(purge, "The user's dog is called Fido")).toEqual(["User's dog is called Bruno"]);
+    });
+
     it("stores nothing it learned before the earlier memories arrived", async () => {
       store.importPending = true;
       const arrive = () =>
@@ -1093,6 +1104,18 @@ describe("handleToolCall get_history normalization", () => {
       "2026-01-15T20:00:00+01:00",
       "2026-01-15T21:00:00Z"
     );
+  });
+
+  it("never logs a code, also inside a part sent as JSON text", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const action = [{ action: "lock.unlock", data: { code: "4711", note: "kept" } }];
+    await handleToolCall(ha, "call_service", { domain: "lock", service: "unlock", data: { code: 4711 } });
+    await handleToolCall(ha, "create_automation", { alias: "x", action });
+    await handleToolCall(ha, "create_automation", { alias: "x", action: JSON.stringify(action) });
+    const out = JSON.stringify(log.mock.calls);
+    log.mockRestore();
+    expect(out).not.toContain("4711");
+    expect(out.match(/kept/g)).toHaveLength(2);
   });
 
   it("passes undefined timestamps through without normalization", async () => {
@@ -1484,7 +1507,9 @@ describe("handleToolCall forget_memory — previewed memory vanishes before conf
   });
 
   it("a request for a memory that is there is about that one, whatever was previewed", async () => {
-    await handleToolCall(ha, "forget_memory", { query: "User's dog is called Fido" }, ctx("t0"));
+    memory.getFacts = vi.fn().mockResolvedValue([fact("f-old", "User's dog is called Fido")]);
+    const preview = await handleToolCall(ha, "forget_memory", { query: "User's dog is called Fido" }, ctx("t0"));
+    expect(preview).toMatchObject({ confirmation_required: true });
     memory.getFacts = vi.fn().mockResolvedValue([fact("f-new", "User's dog is called Bruno")]);
     const result = await handleToolCall(ha, "forget_memory", { query: "User's dog is called Bruno" }, ctx("t2"));
     expect(result).toMatchObject({ confirmation_required: true, memory_to_forget: "User's dog is called Bruno" });

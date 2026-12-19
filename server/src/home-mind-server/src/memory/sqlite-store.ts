@@ -20,7 +20,7 @@ import type { ExtractedFact, Fact, FactCategory } from "./types.js";
 export const REPLACED_FACT_DAYS = 30;
 
 /** How long to remember what left; longer than any turn and its learning take. */
-const DEPARTURE_MS = 10 * 60 * 1000;
+const DEPARTURE_MS = 60 * 60 * 1000;
 
 const SCHEMA_VERSION = 1;
 const IMPORT_KEY = "shodh_import";
@@ -198,13 +198,12 @@ export class SqliteMemoryStore implements IMemoryStore {
     return this.db.transaction(() => {
       const fact = this.db
         .prepare(
-          `SELECT f.owner, f.content, f.key FROM facts f JOIN owners o ON o.id = f.owner
+          `SELECT f.owner, f.key FROM facts f JOIN owners o ON o.id = f.owner
            WHERE o.user_id = ? AND f.id = ? AND f.replaced_at IS NULL`
         )
-        .get(userId, factId) as { owner: number; content: string; key: string } | undefined;
+        .get(userId, factId) as { owner: number; key: string } | undefined;
       if (!fact) return false;
-      this.deleteWithHistory(fact.owner, [factId, ...this.replacedIds(fact.owner, fact.key)]);
-      this.noteDeparture({ userId, content: fact.content });
+      this.deleteWithHistory(userId, fact.owner, [factId, ...this.replacedIds(fact.owner, fact.key)]);
       return true;
     })();
   }
@@ -213,7 +212,7 @@ export class SqliteMemoryStore implements IMemoryStore {
     this.refuseWhilePending();
     this.db.transaction(() => {
       const owner = this.ownerOf(userId);
-      this.deleteWithHistory(owner, this.replacedIds(owner, factKey(content)));
+      this.deleteWithHistory(userId, owner, this.replacedIds(owner, factKey(content)));
     })();
   }
 
@@ -356,16 +355,18 @@ export class SqliteMemoryStore implements IMemoryStore {
   }
 
   /** Delete facts and, back through every correction, what they replaced. */
-  private deleteWithHistory(owner: number, ids: string[]): void {
-    this.db
+  private deleteWithHistory(userId: string, owner: number, ids: string[]): void {
+    const gone = this.db
       .prepare(
         `WITH RECURSIVE gone(id) AS (
            SELECT value FROM json_each(?)
            UNION
            SELECT f.id FROM facts f JOIN gone ON f.replaced_by = gone.id
          )
-         DELETE FROM facts WHERE owner = ? AND id IN (SELECT id FROM gone)`
+         DELETE FROM facts WHERE owner = ? AND id IN (SELECT id FROM gone) RETURNING content`
       )
-      .run(JSON.stringify(ids), owner);
+      .pluck()
+      .all(JSON.stringify(ids), owner) as string[];
+    for (const content of gone) this.noteDeparture({ userId, content });
   }
 }

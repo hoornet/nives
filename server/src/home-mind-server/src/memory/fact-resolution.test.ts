@@ -269,6 +269,7 @@ describe("looksLikeRelearn — short values", () => {
   it.each([
     ["User wants the desk lamp to be blue in the evening", "User wants the desk lamp to be red in the evening", "Forget the red desk lamp, make it blue"],
     ["The user prefers the porch lights to be off at night", "The user prefers the porch lights to be on at night", "I don't want the porch lights on at night any more, off please"],
+    ["The user wants porch lights off at night on weekdays", "The user wants porch lights on at night on weekdays", "Forget porch lights on at night, I want them off"],
   ])("keeps the correction %j when the user said it", (replacement, forgotten, said) => {
     expect(looksLikeRelearn(replacement, forgotten, said)).toBe(false);
     expect(looksLikeRelearn(replacement, forgotten, "yes")).toBe(true);
@@ -283,9 +284,22 @@ describe("looksLikeRelearn — short values", () => {
   });
 });
 
+describe("looksLikeRelearn — a reworded forget request", () => {
+  it("is not a correction because the user happened to say both words", () => {
+    expect(
+      looksLikeRelearn(
+        "The user prefers warm lights inside the bedroom",
+        "The user prefers warm lights in the bedroom",
+        "Forget my warm lights inside the bedroom in the evenings"
+      )
+    ).toBe(true);
+  });
+});
+
 describe("factKey", () => {
   it("ignores case, spacing, a full stop and how accents are encoded", () => {
     expect(factKey("  The dog is\ncalled Rex. ")).toBe(factKey("the dog is called REX"));
+    expect(factKey("Likes 22 °C at home")).toBe(factKey("likes 22°C at home"));
     expect(factKey("\u017dan")).toBe(factKey("Z\u030can"));
   });
 
