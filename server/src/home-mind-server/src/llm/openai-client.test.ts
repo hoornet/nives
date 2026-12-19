@@ -719,7 +719,7 @@ describe("OpenAIChatEngine", () => {
     expect(conversations.storeMessage).not.toHaveBeenCalled();
   });
 
-  it("uses max_tokens 500 for voice mode", async () => {
+  it("gives a spoken answer the same room as a written one", async () => {
     mockCreate.mockResolvedValue(
       makeStream([
         { choices: [{ delta: { content: "Short" }, finish_reason: null }] },
@@ -734,7 +734,7 @@ describe("OpenAIChatEngine", () => {
     });
 
     const createCall = mockCreate.mock.calls[0][0];
-    expect(createCall.max_tokens).toBe(500);
+    expect(createCall.max_tokens).toBe(8192);
   });
 
   it("honours a configured output cap, which OPENAI_MAX_TOKENS never reached before", async () => {

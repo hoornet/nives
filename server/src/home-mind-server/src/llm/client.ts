@@ -15,8 +15,7 @@ import { toStreamEvents } from "./interface.js";
 import {
   readUsage,
   describeUsage,
-  WRITTEN_OUTPUT_CAP,
-  VOICE_OUTPUT_CAP,
+  OUTPUT_CAP,
   TRUNCATION_NOTICE,
   VOICE_TRUNCATION_NOTICE,
 } from "./usage.js";
@@ -151,7 +150,6 @@ export class LLMClient implements IChatEngine {
     let response = await this.streamMessage(
       systemPrompt,
       messages,
-      isVoice,
       onChunk
     );
 
@@ -216,7 +214,6 @@ export class LLMClient implements IChatEngine {
       response = await this.streamMessage(
         systemPrompt,
         messages,
-        isVoice,
         onChunk,
         forceAnswer
       );
@@ -224,8 +221,11 @@ export class LLMClient implements IChatEngine {
     }
 
     // 5. Extract final text response
-    const textContent = response.content.find((c) => c.type === "text");
-    const responseText = textContent?.type === "text" ? textContent.text : "";
+    // All of it: a model that thinks can write on both sides of a thinking block.
+    const responseText = response.content
+      .filter((c): c is Anthropic.TextBlock => c.type === "text")
+      .map((c) => c.text)
+      .join("");
 
     // 6. Store assistant response in conversation history
     if (conversationId && responseText) {
@@ -255,7 +255,7 @@ export class LLMClient implements IChatEngine {
     const error: ChatError | undefined =
       responseText !== ""
         ? undefined
-        : toolUseCount === 0
+        : toolUseCount === 0 || response.stop_reason === "max_tokens"
           ? this.classifyEmptyResponse(response.stop_reason)
           : iterations >= MAX_TOOL_ITERATIONS
             ? { code: "EMPTY_CONTENT", hint: TOOL_CAP_HINT }
@@ -305,19 +305,13 @@ export class LLMClient implements IChatEngine {
    * Uses prompt caching for the static system prompt.
    */
 
-  /** Ceiling on one reply; see WRITTEN_OUTPUT_CAP for why it is what it is. */
-  private maxOutputTokens(isVoice: boolean): number {
-    return this.config.maxOutputTokens ?? (isVoice ? VOICE_OUTPUT_CAP : WRITTEN_OUTPUT_CAP);
-  }
-
   private async streamMessage(
     systemPrompt: CachedSystemPrompt,
     messages: Anthropic.MessageParam[],
-    isVoice: boolean,
     onChunk?: StreamCallback,
     disableTools = false
   ): Promise<Anthropic.Message> {
-    const cap = this.maxOutputTokens(isVoice);
+    const cap = this.config.maxOutputTokens ?? OUTPUT_CAP;
     const startedAt = Date.now();
     const stream = this.anthropic.messages.stream({
       model: this.config.llmModel,
