@@ -94,6 +94,10 @@ const FILLER_MAX_LEN = 3;
  * meaningful word and puts another meaningful word in its place (bumblebee →
  * honeybee). A re-learn restates the same claim: it drops nothing meaningful
  * and adds at most filler.
+ *
+ * Length is a poor sign of meaning for names and colours, so a word that took
+ * another one's place in the sentence ("called Rex" → "called Zorro") counts as
+ * a swap too, as long as either of them carries meaning.
  */
 export function looksLikeRelearn(candidate: string, forgotten: string): boolean {
   if (contentSimilarity(candidate, forgotten) < FORGET_FILTER_THRESHOLD) return false;
@@ -108,7 +112,27 @@ export function looksLikeRelearn(candidate: string, forgotten: string): boolean 
   const dropped = [...gone].filter((t) => !cand.has(t) && meaningful(t));
   const added = [...cand].filter((t) => !gone.has(t) && meaningful(t));
   if (dropped.length > 0 && added.length > 0) return false; // swapped a value → replacement
-  return true;
+  return !swapsWord(candidate, forgotten, meaningful);
+}
+
+/** Does one sentence have another word where the other has `x`, between the same neighbours? */
+function swapsWord(a: string, b: string, meaningful: (token: string) => boolean): boolean {
+  const names = new Set(
+    [a, b].flatMap((text) => text.match(/(?<=\s\P{L}*)\p{Lu}\p{L}*/gu) ?? []).map((name) => name.toLowerCase())
+  );
+  const carries = (token: string) => meaningful(token) || names.has(token);
+  const [first, second] = [a, b].map((text) => normalizeFactContent(text).split(" "));
+  return first.some(
+    (x, i) =>
+      !second.includes(x) &&
+      second.some(
+        (y, j) =>
+          !first.includes(y) &&
+          first[i - 1] === second[j - 1] &&
+          first[i + 1] === second[j + 1] &&
+          (carries(x) || carries(y))
+      )
+  );
 }
 
 /** Dice coefficient over token sets: 2·|A∩B| / (|A|+|B|). */

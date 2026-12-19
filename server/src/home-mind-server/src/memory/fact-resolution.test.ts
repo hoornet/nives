@@ -253,3 +253,22 @@ describe("looksLikeRelearn — numeric value swaps (2.4.19 review finding)", () 
     ).toBe(true);
   });
 });
+
+describe("looksLikeRelearn — short values", () => {
+  it.each([
+    ["The user's dog is called Zorro", "The user's dog is called Rex"],
+    ["The user's dog is called Rex", "The user's dog is called Zorro"],
+    ["The user's older son is called Jan", "The user's older son is called Tim"],
+    ["User wants the desk lamp to be blue in the evening", "User wants the desk lamp to be red in the evening"],
+    ["The user's dog Max sleeps in the hallway", "The user's dog Rex sleeps in the hallway"],
+  ])("keeps the correction %j", (replacement, forgotten) => {
+    expect(looksLikeRelearn(replacement, forgotten)).toBe(false);
+  });
+
+  it.each([
+    ["User prefers a bedroom temperature of 21 at night", "User prefers the bedroom temperature of 21 at night"],
+    ["The user's old dog is called Rex", "User's old dog is called Rex"],
+  ])("still drops the restatement %j", (candidate, forgotten) => {
+    expect(looksLikeRelearn(candidate, forgotten)).toBe(true);
+  });
+});
