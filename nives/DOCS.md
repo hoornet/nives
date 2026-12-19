@@ -265,6 +265,8 @@ database the first time the new version starts, usually within seconds. The old
 data stays in the add-on's folder for 30 days and is then deleted, so until then
 it can still hold a memory you have since asked Nives to forget. Clearing the
 whole memory deletes the old data at once too.
+If you restore an older version of the add-on, it has the memories from before
+the upgrade, not what Nives learned since.
 
 ## Data & Privacy
 
