@@ -7,8 +7,7 @@ import type { AddressInfo } from "node:net";
 import type { IMemoryStore } from "./interface.js";
 import type { Fact, FactCategory } from "./types.js";
 import type { IChatEngine } from "../llm/interface.js";
-import { InMemoryConversationStore } from "./conversation-memory.js";
-import { MERGE_READ_LIMIT, createEmptyBucketCheck, mergeMemoryInto } from "./shared-memory.js";
+import { createEmptyBucketCheck, mergeMemoryInto } from "./shared-memory.js";
 import { createRouter } from "../api/routes.js";
 
 /** A memory store that keeps facts in a map, enough for getFacts/addFacts. */
@@ -25,8 +24,7 @@ function fakeMemory(initial: Record<string, string[]> = {}) {
       category,
       confidence,
       createdAt: new Date(),
-      lastUsed: new Date(),
-      useCount: 0,
+      confirmedAt: new Date(),
     });
     buckets.set(userId, facts);
     return id;
@@ -42,23 +40,11 @@ function fakeMemory(initial: Record<string, string[]> = {}) {
     ),
     deleteFact: vi.fn(),
     clearUserFacts: vi.fn(),
-    getFactsWithinTokenLimit: vi.fn(),
-    addFact: vi.fn(),
-    factExists: vi.fn(),
-    addFactIfNew: vi.fn(),
-    getFactCount: vi.fn(),
-    isHealthy: vi.fn(),
+    listUsers: vi.fn(async () => [...buckets.keys()]),
     close: vi.fn(),
   };
   const contents = (userId: string) => (buckets.get(userId) ?? []).map((f) => f.content);
   return { memory: store as unknown as IMemoryStore & typeof store, contents };
-}
-
-/** A conversation store that has seen the given users. */
-function knownUsers(...userIds: string[]) {
-  const conversations = new InMemoryConversationStore();
-  for (const userId of userIds) conversations.storeMessage(`conv-${userId}`, userId, "user", "hi");
-  return conversations;
 }
 
 describe("mergeMemoryInto (nives#65)", () => {
@@ -81,9 +67,8 @@ describe("mergeMemoryInto (nives#65)", () => {
       default: ["User prefers 22°C at home"],
       "ha-user-1": ["user prefers 22 °C at home!", "User's name is Jure"],
     });
-    const conversations = knownUsers("default", "ha-user-1");
 
-    const result = await mergeMemoryInto("default", memory, conversations, marker);
+    const result = await mergeMemoryInto("default", memory, marker);
 
     expect(result).toEqual({
       merged: 1,
@@ -97,9 +82,8 @@ describe("mergeMemoryInto (nives#65)", () => {
       "ha-user-1": ["The dog is called Luna"],
       "ha-user-2": ["the dog is called Luna."],
     });
-    const conversations = knownUsers("default", "ha-user-1", "ha-user-2");
 
-    const result = await mergeMemoryInto("default", memory, conversations, marker);
+    const result = await mergeMemoryInto("default", memory, marker);
 
     expect(result).toEqual({
       merged: 1,
@@ -113,17 +97,18 @@ describe("mergeMemoryInto (nives#65)", () => {
 
   it("keeps each fact's category and confidence", async () => {
     const { memory } = fakeMemory();
+    memory.listUsers.mockResolvedValue(["ha-user-1"]);
     (memory.getFacts as ReturnType<typeof vi.fn>).mockImplementation(async (userId: string) =>
       userId === "ha-user-1"
-        ? [{ id: "x", userId, content: "Kitchen light is light.wled_kitchen", category: "device", confidence: 0.95, createdAt: new Date(), lastUsed: new Date(), useCount: 3 }]
+        ? [{ id: "x", userId, content: "Kitchen light is light.wled_kitchen", category: "device", confidence: 0.95, createdAt: new Date(), confirmedAt: new Date() }]
         : []
     );
 
-    await mergeMemoryInto("default", memory, knownUsers("ha-user-1"), marker);
+    await mergeMemoryInto("default", memory, marker);
 
     expect(memory.addFacts).toHaveBeenCalledWith("default", [
       { content: "Kitchen light is light.wled_kitchen", category: "device", confidence: 0.95 },
-    ]);
+    ], "merged");
   });
 
   it("leaves the source memories untouched", async () => {
@@ -131,7 +116,7 @@ describe("mergeMemoryInto (nives#65)", () => {
       "ha-user-1": ["User prefers 72 degrees", "User wakes at 6:30"],
     });
 
-    await mergeMemoryInto("default", memory, knownUsers("default", "ha-user-1"), marker);
+    await mergeMemoryInto("default", memory, marker);
 
     expect(contents("ha-user-1")).toEqual(["User prefers 72 degrees", "User wakes at 6:30"]);
     expect(memory.addFacts).not.toHaveBeenCalledWith("ha-user-1", expect.anything());
@@ -141,10 +126,9 @@ describe("mergeMemoryInto (nives#65)", () => {
 
   it("runs once per target: a second call is skipped via the marker", async () => {
     const { memory, contents } = fakeMemory({ "ha-user-1": ["User prefers 72 degrees"] });
-    const conversations = knownUsers("default", "ha-user-1");
 
-    await mergeMemoryInto("default", memory, conversations, marker);
-    const second = await mergeMemoryInto("default", memory, conversations, marker);
+    await mergeMemoryInto("default", memory, marker);
+    const second = await mergeMemoryInto("default", memory, marker);
 
     expect(second).toEqual({ merged: 0, skipped: true });
     expect(memory.addFacts).toHaveBeenCalledTimes(1);
@@ -155,10 +139,9 @@ describe("mergeMemoryInto (nives#65)", () => {
 
   it("records each target separately, so a new shared memory name still gets its merge", async () => {
     const { memory, contents } = fakeMemory({ default: ["User prefers 72 degrees"] });
-    const conversations = knownUsers("default", "family");
 
-    await mergeMemoryInto("default", memory, conversations, marker);
-    const renamed = await mergeMemoryInto("family", memory, conversations, marker);
+    await mergeMemoryInto("default", memory, marker);
+    const renamed = await mergeMemoryInto("family", memory, marker);
 
     expect(renamed).toEqual({
       merged: 1,
@@ -169,10 +152,9 @@ describe("mergeMemoryInto (nives#65)", () => {
 
   it("without a marker, a repeat call copies nothing thanks to the duplicate check", async () => {
     const { memory, contents } = fakeMemory({ "ha-user-1": ["User prefers 72 degrees"] });
-    const conversations = knownUsers("default", "ha-user-1");
 
-    await mergeMemoryInto("default", memory, conversations);
-    const second = await mergeMemoryInto("default", memory, conversations);
+    await mergeMemoryInto("default", memory);
+    const second = await mergeMemoryInto("default", memory);
 
     expect(second).toEqual({
       merged: 0,
@@ -183,11 +165,10 @@ describe("mergeMemoryInto (nives#65)", () => {
 
   it("does not record a merge that failed, so the next call tries again", async () => {
     const { memory, contents } = fakeMemory({ "ha-user-1": ["User prefers 72 degrees"] });
-    const conversations = knownUsers("default", "ha-user-1");
-    memory.addFacts.mockRejectedValueOnce(new Error("Shodh API error 503"));
+    memory.addFacts.mockRejectedValueOnce(new Error("disk full 503"));
 
-    await expect(mergeMemoryInto("default", memory, conversations, marker)).rejects.toThrow("503");
-    const retry = await mergeMemoryInto("default", memory, conversations, marker);
+    await expect(mergeMemoryInto("default", memory, marker)).rejects.toThrow("503");
+    const retry = await mergeMemoryInto("default", memory, marker);
 
     expect(retry).toMatchObject({ merged: 1 });
     expect(contents("default")).toEqual(["User prefers 72 degrees"]);
@@ -195,11 +176,10 @@ describe("mergeMemoryInto (nives#65)", () => {
 
   it("two simultaneous calls for the same target copy once", async () => {
     const { memory, contents } = fakeMemory({ "ha-user-1": ["User prefers 72 degrees"] });
-    const conversations = knownUsers("default", "ha-user-1");
 
     const [a, b] = await Promise.all([
-      mergeMemoryInto("default", memory, conversations),
-      mergeMemoryInto("default", memory, conversations),
+      mergeMemoryInto("default", memory),
+      mergeMemoryInto("default", memory),
     ]);
 
     expect(a).toEqual(b);
@@ -211,7 +191,7 @@ describe("mergeMemoryInto (nives#65)", () => {
     await writeFile(marker, "not json");
     const { memory, contents } = fakeMemory({ "ha-user-1": ["User prefers 72 degrees"] });
 
-    const result = await mergeMemoryInto("default", memory, knownUsers("ha-user-1"), marker);
+    const result = await mergeMemoryInto("default", memory, marker);
 
     expect(result).toMatchObject({ merged: 1 });
     expect(contents("default")).toEqual(["User prefers 72 degrees"]);
@@ -226,7 +206,7 @@ describe("mergeMemoryInto (nives#65)", () => {
       return ["id"];
     });
 
-    await mergeMemoryInto("default", memory, knownUsers("ha-user-1"), marker);
+    await mergeMemoryInto("default", memory, marker);
 
     expect(order[0]).toContain('Would merge 1 facts from bucket "ha-user-1" into "default"');
     expect(order[1]).toBe("write");
@@ -247,7 +227,7 @@ describe("createEmptyBucketCheck (nives#65)", () => {
 
   it("says so when the request's memory is empty and another holds facts", async () => {
     const { memory } = fakeMemory({ "ha-user-1": ["User prefers 72 degrees", "User wakes at 6:30"] });
-    const check = createEmptyBucketCheck(memory, knownUsers("default", "ha-user-1"));
+    const check = createEmptyBucketCheck(memory);
 
     await check("default");
 
@@ -260,19 +240,19 @@ describe("createEmptyBucketCheck (nives#65)", () => {
 
   it("stays quiet when the request's memory has facts", async () => {
     const { memory } = fakeMemory({ default: ["x"], "ha-user-1": ["y"] });
-    await createEmptyBucketCheck(memory, knownUsers("default", "ha-user-1"))("default");
+    await createEmptyBucketCheck(memory)("default");
     expect(log).not.toHaveBeenCalled();
   });
 
   it("stays quiet on a fresh install where no memory has facts yet", async () => {
     const { memory } = fakeMemory();
-    await createEmptyBucketCheck(memory, knownUsers("default", "ha-user-1"))("default");
+    await createEmptyBucketCheck(memory)("default");
     expect(log).not.toHaveBeenCalled();
   });
 
   it("looks at each user id once per process", async () => {
     const { memory } = fakeMemory({ "ha-user-1": ["y"] });
-    const check = createEmptyBucketCheck(memory, knownUsers("default", "ha-user-1"));
+    const check = createEmptyBucketCheck(memory);
 
     await check("default");
     await check("default");
@@ -282,22 +262,12 @@ describe("createEmptyBucketCheck (nives#65)", () => {
     expect(memory.getFacts).toHaveBeenCalledTimes(2); // own bucket + the one other
   });
 
-  it("reads whole buckets, not the 100 facts a prompt sees", async () => {
-    // A heavy bucket must be copied in full; the prompt's cap is not a copy cap.
-    const { memory } = fakeMemory({ "ha-user-1": ["a"] });
-    await mergeMemoryInto("default", memory, knownUsers("default", "ha-user-1"));
-    const calls = (memory.getFacts as ReturnType<typeof vi.fn>).mock.calls;
-    expect(calls.length).toBeGreaterThan(0);
-    for (const call of calls) expect(call[1]).toBe(MERGE_READ_LIMIT);
-    expect(MERGE_READ_LIMIT).toBeGreaterThanOrEqual(1000);
-  });
-
   it("swallows errors and logs them at debug", async () => {
     const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
     const { memory } = fakeMemory();
-    memory.getFacts.mockRejectedValueOnce(new Error("Shodh down"));
+    memory.getFacts.mockRejectedValueOnce(new Error("disk error"));
 
-    await expect(createEmptyBucketCheck(memory, knownUsers("default"))("default")).resolves.toBeUndefined();
+    await expect(createEmptyBucketCheck(memory)("default")).resolves.toBeUndefined();
 
     expect(debug).toHaveBeenCalledTimes(1);
     expect(log).not.toHaveBeenCalled();
@@ -332,7 +302,7 @@ describe("POST /api/memory/:userId/merge", () => {
 
   it("merges into the named user and returns what it copied", async () => {
     const { memory, contents } = fakeMemory({ "ha-user-1": ["User prefers 72 degrees"] });
-    const router = createRouter(llm, memory, "shodh", "0.0.0", undefined, knownUsers("my house", "ha-user-1"));
+    const router = createRouter(llm, memory);
 
     const res = await post(router, "/api/memory/my%20house/merge");
 
@@ -342,11 +312,5 @@ describe("POST /api/memory/:userId/merge", () => {
       sources: [{ userId: "ha-user-1", copied: 1, duplicates: 0 }],
     });
     expect(contents("my house")).toEqual(["User prefers 72 degrees"]);
-  });
-
-  it("answers 501 without a conversation store to find users in", async () => {
-    const { memory } = fakeMemory();
-    const res = await post(createRouter(llm, memory), "/api/memory/default/merge");
-    expect(res.status).toBe(501);
   });
 });

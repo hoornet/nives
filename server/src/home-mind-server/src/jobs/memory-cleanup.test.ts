@@ -10,8 +10,7 @@ function makeFact(overrides: Partial<Fact> & { id: string; content: string }): F
     category: "preference",
     confidence: 0.8,
     createdAt: new Date(),
-    lastUsed: new Date(),
-    useCount: 1,
+    confirmedAt: new Date(),
     ...overrides,
   };
 }
@@ -25,20 +24,11 @@ describe("MemoryCleanupJob", () => {
     memory = {
       getFacts: vi.fn().mockResolvedValue([]),
       deleteFact: vi.fn().mockResolvedValue(true),
-      // Stubs for unused methods
-      getFactsWithinTokenLimit: vi.fn(),
-      addFact: vi.fn(),
-      addFacts: vi.fn(),
-      factExists: vi.fn(),
-      addFactIfNew: vi.fn(),
-      clearUserFacts: vi.fn(),
-      getFactCount: vi.fn(),
-      isHealthy: vi.fn(),
-      close: vi.fn(),
+      listUsers: vi.fn().mockResolvedValue(["user-1"]),
+      removeExpired: vi.fn().mockResolvedValue(0),
     } as unknown as IMemoryStore;
 
     conversations = {
-      getKnownUsers: vi.fn().mockReturnValue(["user-1"]),
       cleanupOldConversations: vi.fn().mockReturnValue(0),
       storeMessage: vi.fn(),
       getConversationHistory: vi.fn(),
@@ -80,13 +70,13 @@ describe("MemoryCleanupJob", () => {
 
     // Advance past initial delay — nothing should happen
     vi.advanceTimersByTime(60_000);
-    expect(conversations.getKnownUsers).not.toHaveBeenCalled();
+    expect(memory.listUsers).not.toHaveBeenCalled();
 
     job.stop();
   });
 
   it("handles empty user set as no-op", async () => {
-    (conversations.getKnownUsers as ReturnType<typeof vi.fn>).mockReturnValue([]);
+    (memory.listUsers as ReturnType<typeof vi.fn>).mockResolvedValue([]);
 
     const job = new MemoryCleanupJob(memory, conversations, 6);
     const result = await job.runOnce();
@@ -117,45 +107,53 @@ describe("MemoryCleanupJob", () => {
     job.start();
 
     // Before 30s — nothing runs
-    expect(conversations.getKnownUsers).not.toHaveBeenCalled();
+    expect(memory.listUsers).not.toHaveBeenCalled();
 
     // Advance past initial delay
     await vi.advanceTimersByTimeAsync(30_000);
 
-    expect(conversations.getKnownUsers).toHaveBeenCalled();
+    expect(memory.listUsers).toHaveBeenCalled();
     expect(memory.getFacts).toHaveBeenCalledWith("user-1");
 
     job.stop();
   });
 
-  it("rescues low-confidence facts that have been used repeatedly", async () => {
-    const facts: Fact[] = [
-      // Low confidence, never used → deleted
-      makeFact({ id: "drop", content: "User prefers warm white in evening", confidence: 0.18, useCount: 0 }),
-      // Low confidence, used 3 times → rescued
-      makeFact({ id: "rescue", content: "User prefers bedroom temperature 18-20°C", confidence: 0.18, useCount: 3 }),
-      // Low confidence, used 10 times → rescued
-      makeFact({ id: "rescue-2", content: "User's children are Anna and Mark", confidence: 0.15, useCount: 10 }),
-      // Pattern-based garbage with high useCount → still deleted (useCount cannot rescue garbage)
-      makeFact({ id: "garbage", content: "Light is currently red in kitchen", confidence: 0.9, useCount: 99 }),
-    ];
-    (memory.getFacts as ReturnType<typeof vi.fn>).mockResolvedValue(facts);
+  it("leaves facts alone whatever their confidence, which was checked when they were stored", async () => {
+    vi.mocked(memory.getFacts).mockResolvedValue([
+      makeFact({ id: "low", content: "User prefers bedroom temperature 18-20°C", confidence: 0.05 }),
+    ]);
+    await new MemoryCleanupJob(memory, conversations, 6).runOnce();
+    expect(memory.deleteFact).not.toHaveBeenCalled();
+  });
 
-    const job = new MemoryCleanupJob(memory, conversations, 6);
-    const result = await job.runOnce();
+  it("drops expired facts and runs the extra step, and one failing doesn't stop the rest", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const also = vi.fn().mockRejectedValue(new Error("no"));
+    const job = new MemoryCleanupJob(memory, conversations, 6, also);
+    await job.runOnce();
+    expect(memory.removeExpired).toHaveBeenCalledOnce();
 
-    expect(result.factsAnalyzed).toBe(4);
-    expect(result.factsDeleted).toBe(2);
-    expect(memory.deleteFact).toHaveBeenCalledWith("user-1", "drop");
-    expect(memory.deleteFact).toHaveBeenCalledWith("user-1", "garbage");
-    expect(memory.deleteFact).not.toHaveBeenCalledWith("user-1", "rescue");
-    expect(memory.deleteFact).not.toHaveBeenCalledWith("user-1", "rescue-2");
+    vi.mocked(memory.listUsers).mockRejectedValue(new Error("not been moved"));
+    await job.runOnce();
+    expect(conversations.cleanupOldConversations).toHaveBeenCalledTimes(2);
+    expect(also).toHaveBeenCalledTimes(2);
+  });
+
+  it("never logs what a fact says", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.mocked(memory.getFacts).mockResolvedValue([
+      makeFact({ id: "bad", content: "Kitchen light is currently displaying red" }),
+    ]);
+    await new MemoryCleanupJob(memory, conversations, 6).runOnce();
+    expect(memory.deleteFact).toHaveBeenCalled();
+    expect(JSON.stringify(log.mock.calls)).not.toContain("displaying red");
   });
 
   it("continues processing remaining users when one fails", async () => {
-    (conversations.getKnownUsers as ReturnType<typeof vi.fn>).mockReturnValue(["user-fail", "user-ok"]);
+    (memory.listUsers as ReturnType<typeof vi.fn>).mockResolvedValue(["user-fail", "user-ok"]);
     (memory.getFacts as ReturnType<typeof vi.fn>)
-      .mockRejectedValueOnce(new Error("Shodh timeout"))
+      .mockRejectedValueOnce(new Error("disk error"))
       .mockResolvedValueOnce([
         makeFact({ id: "good-1", userId: "user-ok", content: "User prefers dim lights in bedroom" }),
       ]);

@@ -39,7 +39,7 @@ export interface FactGroup {
   content: string;
   /** Normalized content — the confirm gate's identity for this memory. */
   normalized: string;
-  /** Every Shodh id carrying this content; commit deletes them all. */
+  /** Every fact carrying this content; commit deletes them all. */
   ids: string[];
 }
 

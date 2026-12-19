@@ -1,39 +1,38 @@
 /**
- * Memory Store Interface
- *
- * Common interface for long-term fact/memory backends (Shodh, etc.)
+ * Long-term memory: the facts Nives knows, kept apart per user id.
  * Conversation history is handled separately by IConversationStore.
  */
 
-import type { Fact, FactCategory } from "./types.js";
+import type { ExtractedFact, Fact, FactCategory } from "./types.js";
+
+/** How a fact got here: from a conversation, by hand, or from another memory. */
+export type FactSource = "learned" | "typed" | "merged" | "migrated";
 
 export interface IMemoryStore {
-  // Fact operations
-  /** Up to `limit` facts (default 100, what a prompt ever uses); pass more to read a whole bucket. */
-  getFacts(userId: string, limit?: number): Promise<Fact[]>;
-  getFactsWithinTokenLimit(userId: string, maxTokens: number): Promise<Fact[]>;
-  addFact(
-    userId: string,
-    content: string,
-    category: FactCategory,
-    confidence?: number
-  ): Promise<string>;
-  addFacts(
-    userId: string,
-    facts: { content: string; category: FactCategory; confidence?: number }[]
-  ): Promise<string[]>;
-  factExists(userId: string, content: string): Promise<boolean>;
-  addFactIfNew(
-    userId: string,
-    content: string,
-    category: FactCategory,
-    confidence?: number
-  ): Promise<string | null>;
+  /** Every fact, oldest first. */
+  getFacts(userId: string): Promise<Fact[]>;
+  /** The facts for a prompt: all of them if they fit, else the best match for `message`. */
+  getFactsWithinTokenLimit(userId: string, maxTokens: number, message: string): Promise<Fact[]>;
+  /**
+   * Store the facts and hide the ones they replace, all or nothing. A fact that
+   * is already there is confirmed instead. Returns the id of each.
+   */
+  addFacts(userId: string, facts: ExtractedFact[], source?: FactSource): Promise<string[]>;
+  /** Store one typed-in fact; null if it was already there. */
+  addFactIfNew(userId: string, content: string, category: FactCategory): Promise<string | null>;
+  /**
+   * Delete a fact and the earlier versions it replaced. False means there is no
+   * such fact; a delete that failed throws.
+   */
   deleteFact(userId: string, factId: string): Promise<boolean>;
+  /** Delete hidden, replaced facts with this content (see normalizeFactContent). */
+  deleteReplaced(userId: string, normalized: string): Promise<void>;
+  /** Delete everything; returns how many facts there were. */
   clearUserFacts(userId: string): Promise<number>;
-  getFactCount(userId: string): Promise<number>;
 
-  // Lifecycle
-  isHealthy(): Promise<boolean>;
+  /** Every user id that has facts. */
+  listUsers(): Promise<string[]>;
+  /** Drop replaced facts that have been kept long enough; returns how many. */
+  removeExpired(): Promise<number>;
   close(): void;
 }

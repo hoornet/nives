@@ -88,7 +88,8 @@ export class LLMClient implements IChatEngine {
     // 1. Load user's memory
     const facts = await this.memory.getFactsWithinTokenLimit(
       userId,
-      this.config.memoryTokenLimit
+      this.config.memoryTokenLimit,
+      message
     );
     const factContents = facts.map((f) => f.content);
     if (this.config.logLevel === "debug") {
@@ -238,6 +239,7 @@ export class LLMClient implements IChatEngine {
     extractAndStoreFacts(
       this.memory,
       this.extractor,
+      this.config.memoryTokenLimit,
       userId,
       message,
       responseText,

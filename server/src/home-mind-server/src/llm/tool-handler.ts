@@ -41,8 +41,7 @@ export interface ToolContext {
   /**
    * Memory contents this turn's forget_memory calls touched — previewed,
    * deleted, or offered as candidates. Post-turn extraction filters these out,
-   * so the "forget that X" transcript can never re-teach X (it would come back
-   * under a fresh Shodh id the delete can't reach), while anything ELSE said in
+   * so the "forget that X" transcript can never re-teach X, while anything ELSE said in
    * the same breath — "…and my name is now Y" — is still learned normally.
    */
   forgetTargets?: string[];
@@ -60,17 +59,21 @@ export interface ToolContext {
  * re-previews, never deletes), but proposing that at all is wrong. The user's
  * intent is already satisfied here, so say so.
  */
-function alreadyGoneResult(
-  ctx: ToolContext | undefined,
+async function alreadyGoneResult(
+  ctx: ToolContext,
+  memory: IMemoryStore,
+  userId: string,
   query: string,
   facts: Fact[]
-): Record<string, unknown> | null {
-  const conversationId = ctx?.conversationId;
+): Promise<Record<string, unknown> | null> {
+  const conversationId = ctx.conversationId;
   if (!conversationId) return null;
   const present = new Set(facts.map((f) => normalizeFactContent(f.content)));
   for (const identity of pendingIdentities(conversationId, "forget_memory")) {
     if (present.has(identity)) continue; // still there → ordinary confirm flow
     if (contentSimilarity(query, identity) < MATCH_THRESHOLD) continue; // unrelated pending forget
+    // Replaced is only hidden. The user asked for it to be gone.
+    await memory.deleteReplaced(userId, identity);
     clearIdentity(conversationId, "forget_memory", identity);
     noteForgetTargets(ctx, identity);
     return {
@@ -203,7 +206,9 @@ export async function handleToolCall(
   ctx?: ToolContext
 ): Promise<unknown> {
   const start = Date.now();
-  console.log(`[tool] ${toolName} called with: ${JSON.stringify(input)}`);
+  // What the user wants forgotten must not live on in the log.
+  const logged = toolName === "forget_memory" ? "(not logged)" : JSON.stringify(input);
+  console.log(`[tool] ${toolName} called with: ${logged}`);
   // Set once a confirmed automation change is being written to Home Assistant;
   // only a failure after that point hands the confirmation back.
   let committing = false;
@@ -489,12 +494,13 @@ export async function handleToolCall(
           break;
         }
 
-        const facts = await ctx.memory.getFacts(ctx.userId);
+        const { memory, userId } = ctx;
+        const facts = await memory.getFacts(userId);
 
         // Before matching anything: was the memory we already previewed removed
         // in the meantime? Then this call is the user confirming something that
         // has already happened — never re-target whatever is left.
-        const gone = alreadyGoneResult(ctx, query, facts);
+        const gone = await alreadyGoneResult(ctx, memory, userId, query, facts);
         if (gone) {
           result = gone;
           break;
@@ -562,12 +568,11 @@ export async function handleToolCall(
           break;
         }
 
-        let failures = 0;
-        for (const id of group.ids) {
-          const deleted = await ctx.memory.deleteFact(ctx.userId, id);
-          if (!deleted) failures++;
-        }
-        if (failures > 0) {
+        try {
+          // False means it is gone already, which is what the user wants.
+          for (const id of group.ids) await memory.deleteFact(userId, id);
+        } catch (err) {
+          console.error("[memory] Could not delete a fact:", err);
           // Re-arm the slot with the CURRENT turnId so a "try again" next turn
           // commits immediately instead of restarting the confirm dance.
           recordPreview(conversationId, "forget_memory", input, turnId, group.normalized);
@@ -633,6 +638,8 @@ export function filterExtractedFacts(facts: ExtractedFact[]): { kept: ExtractedF
 export async function extractAndStoreFacts(
   memory: IMemoryStore,
   extractor: IFactExtractor,
+  /** How much of the memory the extractor gets to see, as in the chat itself. */
+  tokenLimit: number,
   userId: string,
   userMessage: string,
   assistantResponse: string,
@@ -645,7 +652,7 @@ export async function extractAndStoreFacts(
    */
   forgetTargets?: string[]
 ): Promise<number> {
-  const existingFacts = await memory.getFacts(userId);
+  const existingFacts = await memory.getFactsWithinTokenLimit(userId, tokenLimit, userMessage);
 
   const extractedFacts = await extractor.extract(
     userMessage,
@@ -656,8 +663,8 @@ export async function extractAndStoreFacts(
   // Filter out garbage
   const { kept, skipped } = filterExtractedFacts(extractedFacts);
 
-  for (const { fact, reason } of skipped) {
-    console.debug(`[filter] Skipped fact for ${userId}: "${fact.content}" — ${reason}`);
+  for (const { reason } of skipped) {
+    console.debug(`[filter] Skipped a fact for ${userId}: ${reason}`);
   }
 
   const targets = forgetTargets ?? [];
@@ -667,9 +674,7 @@ export async function extractAndStoreFacts(
       : kept.filter((fact) => {
           const hit = targets.find((target) => looksLikeRelearn(fact.content, target));
           if (hit) {
-            console.log(
-              `[memory] extraction dropped "${fact.content}" for ${userId} — it re-learns a memory just forgotten ("${hit}")`
-            );
+            console.log(`[memory] extraction dropped a fact for ${userId}: it re-learns a memory just forgotten`);
             return false;
           }
           return true;
@@ -677,27 +682,9 @@ export async function extractAndStoreFacts(
 
   if (survivors.length === 0) return 0;
 
-  // Delete replaced facts first
-  for (const fact of survivors) {
-    if (fact.replaces && fact.replaces.length > 0) {
-      for (const oldFactId of fact.replaces) {
-        const deleted = await memory.deleteFact(userId, oldFactId);
-        if (deleted) {
-          console.log(`Replaced old fact ${oldFactId} for ${userId}`);
-        }
-      }
-    }
-  }
-
-  // Batch store all surviving facts
-  const ids = await memory.addFacts(
-    userId,
-    survivors.map((f) => ({ content: f.content, category: f.category, confidence: f.confidence }))
-  );
-
-  for (const fact of survivors) {
-    console.log(`Stored new fact for ${userId}: ${fact.content}`);
-  }
+  const ids = await memory.addFacts(userId, survivors);
+  const replaced = survivors.reduce((sum, fact) => sum + (fact.replaces?.length ?? 0), 0);
+  console.log(`[memory] Stored ${ids.length} facts for ${userId}, replacing ${replaced}`);
 
   return ids.length;
 }

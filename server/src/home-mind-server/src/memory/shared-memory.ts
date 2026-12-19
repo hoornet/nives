@@ -21,17 +21,11 @@
 
 import { promises as fs } from "node:fs";
 import type { IMemoryStore } from "./interface.js";
-import type { Fact, IConversationStore } from "./types.js";
+import type { Fact } from "./types.js";
 import { normalizeFactContent } from "./fact-resolution.js";
 
 /** Lives next to the conversation database; see createRouter's caller. */
 export const MERGE_MARKER_FILENAME = "memory-merges.json";
-
-/**
- * How many facts the merge reads from each bucket. A prompt only ever sees 100,
- * but a copy must not silently drop the rest of a heavy bucket.
- */
-export const MERGE_READ_LIMIT = 1000;
 
 export interface MergeSource {
   userId: string;
@@ -51,8 +45,7 @@ export type MergeResult =
  * the request: this is a diagnostic, not part of answering.
  */
 export function createEmptyBucketCheck(
-  memory: IMemoryStore,
-  conversations: IConversationStore
+  memory: IMemoryStore
 ): (userId: string) => Promise<void> {
   const checked = new Set<string>();
 
@@ -62,7 +55,7 @@ export function createEmptyBucketCheck(
     try {
       if ((await memory.getFacts(userId)).length > 0) return;
       const holders: string[] = [];
-      for (const other of conversations.getKnownUsers()) {
+      for (const other of await memory.listUsers()) {
         if (other === userId) continue;
         const count = (await memory.getFacts(other)).length;
         if (count > 0) holders.push(`"${other}" (${count})`);
@@ -103,7 +96,7 @@ async function readMarker(markerPath: string): Promise<Record<string, unknown>> 
 const inFlight = new Map<string, Promise<MergeResult>>();
 
 /**
- * Copy every fact held by any other known user into `target`, skipping facts
+ * Copy every fact held by any other user into `target`, skipping facts
  * whose normalised content `target` already has.
  *
  * Non-destructive: the source buckets are only read, so turning shared memory
@@ -112,19 +105,15 @@ const inFlight = new Map<string, Promise<MergeResult>>();
  * always is), a successful merge is recorded there and every later call for
  * the same target returns `{ merged: 0, skipped: true }`. Without a marker the
  * duplicate check alone keeps a repeat call from copying anything.
- *
- * Users are the ones the conversation store has seen, which is also how the
- * cleanup job finds them; the memory store has no way to list its buckets.
  */
 export function mergeMemoryInto(
   target: string,
   memory: IMemoryStore,
-  conversations: IConversationStore,
   markerPath?: string
 ): Promise<MergeResult> {
   const running = inFlight.get(target);
   if (running) return running;
-  const merge = runMerge(target, memory, conversations, markerPath).finally(() =>
+  const merge = runMerge(target, memory, markerPath).finally(() =>
     inFlight.delete(target)
   );
   inFlight.set(target, merge);
@@ -134,7 +123,6 @@ export function mergeMemoryInto(
 async function runMerge(
   target: string,
   memory: IMemoryStore,
-  conversations: IConversationStore,
   markerPath?: string
 ): Promise<MergeResult> {
   const marker = markerPath ? await readMarker(markerPath) : {};
@@ -143,14 +131,14 @@ async function runMerge(
   }
 
   const present = new Set(
-    (await memory.getFacts(target, MERGE_READ_LIMIT)).map((fact) => normalizeFactContent(fact.content))
+    (await memory.getFacts(target)).map((fact) => normalizeFactContent(fact.content))
   );
   const plan: { userId: string; facts: Fact[]; duplicates: number }[] = [];
-  for (const userId of conversations.getKnownUsers()) {
+  for (const userId of await memory.listUsers()) {
     if (userId === target) continue;
     const facts: Fact[] = [];
     let duplicates = 0;
-    for (const fact of await memory.getFacts(userId, MERGE_READ_LIMIT)) {
+    for (const fact of await memory.getFacts(userId)) {
       const key = normalizeFactContent(fact.content);
       if (!key) continue; // nothing to copy
       if (present.has(key)) {
@@ -188,7 +176,8 @@ async function runMerge(
               content: fact.content,
               category: fact.category,
               confidence: fact.confidence,
-            }))
+            })),
+            "merged"
           );
     sources.push({ userId, copied: ids.length, duplicates });
   }

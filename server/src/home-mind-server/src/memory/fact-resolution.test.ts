@@ -18,8 +18,7 @@ function makeFact(id: string, content: string, createdAt = "2026-01-01T00:00:00Z
     category: "preference",
     confidence: 1,
     createdAt: new Date(createdAt),
-    lastUsed: new Date(createdAt),
-    useCount: 0,
+    confirmedAt: new Date(createdAt),
   };
 }
 

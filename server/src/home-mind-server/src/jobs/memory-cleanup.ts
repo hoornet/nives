@@ -1,20 +1,12 @@
 /**
  * Periodic memory cleanup job.
- * Iterates over known users, fetches their stored facts,
- * runs them through garbage-detection patterns, and deletes matches.
- * Also cleans up stale conversation history.
+ * Runs everyone's facts through the garbage patterns and deletes matches,
+ * then drops replaced facts and conversations that have been kept long enough.
  */
 
 import type { IMemoryStore } from "../memory/interface.js";
 import type { IConversationStore } from "../memory/types.js";
 import { matchesGarbagePattern } from "../memory/fact-patterns.js";
-
-// A fact reinforced by repeated recall is load-bearing for the user, even
-// if the LLM gave it a low extraction confidence. At/above this useCount,
-// the cleanup job rescues facts from the low-confidence rule. Pattern-based
-// rules (transient, device spec, command echo, too short) are NOT rescued —
-// useCount cannot immortalize actual garbage.
-const RESCUE_USE_COUNT = 3;
 
 export interface CleanupResult {
   usersProcessed: number;
@@ -30,7 +22,9 @@ export class MemoryCleanupJob {
   constructor(
     private memory: IMemoryStore,
     private conversations: IConversationStore,
-    private intervalHours: number
+    private intervalHours: number,
+    /** More to do at the end of each run. */
+    private also: () => Promise<void> = async () => {}
   ) {}
 
   /**
@@ -74,7 +68,6 @@ export class MemoryCleanupJob {
   }
 
   async runOnce(): Promise<CleanupResult> {
-    const users = this.conversations.getKnownUsers();
     const result: CleanupResult = {
       usersProcessed: 0,
       factsAnalyzed: 0,
@@ -82,8 +75,12 @@ export class MemoryCleanupJob {
       conversationsDeleted: 0,
     };
 
-    if (users.length === 0) {
-      console.log("[cleanup] No known users, skipping fact cleanup");
+    let users: string[] = [];
+    try {
+      users = await this.memory.listUsers();
+      await this.memory.removeExpired();
+    } catch (err) {
+      console.warn(`[cleanup] Skipping the facts this time: ${String(err)}`);
     }
 
     for (const userId of users) {
@@ -92,18 +89,13 @@ export class MemoryCleanupJob {
         result.factsAnalyzed += facts.length;
 
         for (const fact of facts) {
-          const reason = matchesGarbagePattern(fact.content, fact.confidence);
+          // Not by confidence: that was checked before the fact was stored.
+          const reason = matchesGarbagePattern(fact.content);
           if (reason) {
-            if (reason.startsWith("low confidence") && fact.useCount >= RESCUE_USE_COUNT) {
-              console.log(
-                `[cleanup] Rescued fact for ${userId} (useCount=${fact.useCount}): "${fact.content}"`
-              );
-              continue;
-            }
             const deleted = await this.memory.deleteFact(userId, fact.id);
             if (deleted) {
               result.factsDeleted++;
-              console.log(`[cleanup] Deleted fact for ${userId}: "${fact.content}" — ${reason}`);
+              console.log(`[cleanup] Deleted a fact for ${userId}: ${reason}`);
             }
           }
         }
@@ -119,6 +111,12 @@ export class MemoryCleanupJob {
       result.conversationsDeleted = await this.conversations.cleanupOldConversations();
     } catch (err) {
       console.error("[cleanup] Failed to clean old conversations:", err);
+    }
+
+    try {
+      await this.also();
+    } catch (err) {
+      console.error("[cleanup] Failed to clean up old data:", err);
     }
 
     console.log(

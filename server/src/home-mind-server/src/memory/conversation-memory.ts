@@ -1,6 +1,5 @@
 /**
  * In-memory conversation store.
- * Extracted from ShodhMemoryStore — preserves the original behavior exactly.
  * Conversations are lost on server restart.
  */
 

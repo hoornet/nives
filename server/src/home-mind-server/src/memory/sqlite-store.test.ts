@@ -1,0 +1,291 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import Database from "better-sqlite3";
+import { SqliteMemoryStore, REPLACED_FACT_DAYS } from "./sqlite-store.js";
+
+const DAY = 24 * 60 * 60 * 1000;
+
+describe("SqliteMemoryStore", () => {
+  let dir: string;
+  let file: string;
+  let store: SqliteMemoryStore;
+  const contents = async (userId: string) => (await store.getFacts(userId)).map((f) => f.content);
+  /** Every row, hidden ones included, read around the store. */
+  const stored = () => {
+    const db = new Database(file, { readonly: true });
+    const rows = db.prepare("SELECT content FROM facts ORDER BY rowid").pluck().all();
+    db.close();
+    return rows;
+  };
+  const learn = async (userId: string, content: string, replaces?: string[]) =>
+    (await store.addFacts(userId, [{ content, category: "preference", replaces }]))[0];
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), "memory-store-"));
+    file = path.join(dir, "sub", "memory.db");
+    store = new SqliteMemoryStore(file);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("returns what it was given, also after a restart", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-19T10:00:00Z") });
+    await store.addFacts("default", [
+      { content: "Main light is light.wled_kitchen", category: "device", confidence: 0.95 },
+      { content: "Uporabnik ima rad 22 °C", category: "preference" },
+    ]);
+    store.close();
+    store = new SqliteMemoryStore(file);
+
+    expect(await store.getFacts("default")).toEqual([
+      {
+        id: expect.any(String),
+        userId: "default",
+        content: "Main light is light.wled_kitchen",
+        category: "device",
+        confidence: 0.95,
+        createdAt: new Date("2026-12-19T10:00:00Z"),
+        confirmedAt: new Date("2026-12-19T10:00:00Z"),
+      },
+      expect.objectContaining({ content: "Uporabnik ima rad 22 °C", confidence: 0.8 }),
+    ]);
+  });
+
+  it("keeps each user's facts apart", async () => {
+    const id = await learn("ana", "Ana likes tea");
+    await learn("jure", "Jure likes coffee");
+
+    expect(await contents("ana")).toEqual(["Ana likes tea"]);
+    expect(await contents("jure")).toEqual(["Jure likes coffee"]);
+    expect(await contents("nobody")).toEqual([]);
+    expect(await store.deleteFact("jure", id)).toBe(false);
+    await learn("jure", "Jure likes cocoa", [id]);
+    expect(await contents("ana")).toEqual(["Ana likes tea"]);
+    expect(await store.listUsers()).toEqual(["ana", "jure"]);
+  });
+
+  it("returns every fact, not just the first hundred", async () => {
+    await store.addFacts(
+      "default",
+      Array.from({ length: 150 }, (_, i) => ({ content: `Fact number ${i}`, category: "baseline" as const }))
+    );
+    expect(await store.getFacts("default")).toHaveLength(150);
+  });
+
+  describe("the same fact told again", () => {
+    it("is confirmed, not stored twice, however it is written", async () => {
+      vi.useFakeTimers({ now: new Date("2026-12-01T10:00:00Z") });
+      const first = await learn("default", "User's name is Jure.");
+      vi.setSystemTime(new Date("2026-12-19T10:00:00Z"));
+      const second = await learn("default", "user's name is JURE");
+
+      expect(second).toBe(first);
+      const [fact, ...others] = await store.getFacts("default");
+      expect(others).toEqual([]);
+      expect(fact.createdAt).toEqual(new Date("2026-12-01T10:00:00Z"));
+      expect(fact.confirmedAt).toEqual(new Date("2026-12-19T10:00:00Z"));
+    });
+
+    it("is reported by addFactIfNew", async () => {
+      expect(await store.addFactIfNew("default", "Likes tea a lot", "preference")).toEqual(expect.any(String));
+      expect(await store.addFactIfNew("default", "likes tea a lot!", "preference")).toBeNull();
+    });
+
+    it("keeps facts without letters or digits apart", async () => {
+      await learn("default", "🐕");
+      await learn("default", "🐈");
+      expect(await contents("default")).toEqual(["🐕", "🐈"]);
+    });
+  });
+
+  describe("replacing a fact", () => {
+    it("hides the old one and keeps it out of everything that reads facts", async () => {
+      const old = await learn("default", "Prefers 22 °C");
+      await learn("default", "Prefers 20 °C", [old]);
+
+      expect(await contents("default")).toEqual(["Prefers 20 °C"]);
+      expect(await store.getFactsWithinTokenLimit("default", 1000, "22")).toHaveLength(1);
+      expect(stored()).toEqual(["Prefers 22 °C", "Prefers 20 °C"]);
+    });
+
+    it("can go back to the earlier value", async () => {
+      const a = await learn("default", "Prefers 22 °C");
+      const b = await learn("default", "Prefers 20 °C", [a]);
+      await learn("default", "Prefers 22 °C", [b]);
+      expect(await contents("default")).toEqual(["Prefers 22 °C"]);
+    });
+
+    it("does not lose a fact that says it replaces itself", async () => {
+      const id = await learn("default", "Prefers 22 °C");
+      await learn("default", "prefers 22 °C", [id]);
+      expect(await contents("default")).toEqual(["Prefers 22 °C"]);
+    });
+
+    it("ignores ids that do not exist", async () => {
+      await learn("default", "Prefers 22 °C", ["made-up"]);
+      expect(await contents("default")).toEqual(["Prefers 22 °C"]);
+    });
+
+    it("stores all of a batch or none of it", async () => {
+      const old = await learn("default", "Prefers 22 °C");
+      await expect(
+        store.addFacts("default", [
+          { content: "Prefers 20 °C", category: "preference", replaces: [old] },
+          { content: null as unknown as string, category: "preference" },
+        ])
+      ).rejects.toThrow();
+      expect(await contents("default")).toEqual(["Prefers 22 °C"]);
+    });
+  });
+
+  describe("forgetting", () => {
+    it("tells a fact that is not there from a failed delete", async () => {
+      expect(await store.deleteFact("default", "no-such-id")).toBe(false);
+      const id = await learn("default", "Prefers 22 °C");
+      expect(await store.deleteFact("default", id)).toBe(true);
+      expect(await store.deleteFact("default", id)).toBe(false);
+      store.close();
+      await expect(store.deleteFact("default", id)).rejects.toThrow();
+      store = new SqliteMemoryStore(file);
+    });
+
+    it("also deletes the hidden earlier versions, and nothing else", async () => {
+      const a = await learn("default", "Name is Jure");
+      const b = await learn("default", "Name is HAL", [a]);
+      const c = await learn("default", "Name is Dave", [b]);
+      const other = await learn("default", "Prefers 22 °C");
+      await learn("default", "Prefers 20 °C", [other]);
+
+      expect(await store.deleteFact("default", c)).toBe(true);
+      expect(stored()).toEqual(["Prefers 22 °C", "Prefers 20 °C"]);
+    });
+
+    it("deletes a hidden version by its content, leaving what replaced it", async () => {
+      const a = await learn("default", "Name is Jure");
+      await learn("default", "Name is HAL", [a]);
+      await store.deleteReplaced("default", "name is jure");
+      expect(stored()).toEqual(["Name is HAL"]);
+    });
+
+    it("leaves nothing readable in the file", async () => {
+      const id = await learn("default", "Secret word is bumblebee");
+      await store.deleteFact("default", id);
+      store.close();
+      expect(readFileSync(file).includes("bumblebee")).toBe(false);
+      store = new SqliteMemoryStore(file);
+    });
+
+    it("clears one user's memory completely and says how many facts it had", async () => {
+      const a = await learn("default", "Prefers 22 °C");
+      await learn("default", "Prefers 20 °C", [a]);
+      await learn("default", "Has a dog called Rex");
+      await learn("ana", "Ana likes tea");
+      const cleared = vi.fn();
+      store.onCleared = cleared;
+
+      expect(await store.clearUserFacts("default")).toBe(2);
+      expect(stored()).toEqual(["Ana likes tea"]);
+      expect(cleared).toHaveBeenCalledOnce();
+    });
+  });
+
+  it("never stores the message it is asked to match", async () => {
+    await learn("default", "Prefers 22 °C");
+    await store.getFactsWithinTokenLimit("default", 1, "my secret is bumblebee");
+    store.close();
+    expect(readFileSync(file).includes("bumblebee")).toBe(false);
+    store = new SqliteMemoryStore(file);
+  });
+
+  it("removes replaced facts after their time, and only those", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-01T10:00:00Z") });
+    const a = await learn("default", "Prefers 22 °C");
+    await learn("default", "Prefers 20 °C", [a]);
+    vi.setSystemTime(Date.now() + (REPLACED_FACT_DAYS - 1) * DAY);
+    expect(await store.removeExpired()).toBe(0);
+    vi.setSystemTime(Date.now() + 2 * DAY);
+    expect(await store.removeExpired()).toBe(1);
+    expect(stored()).toEqual(["Prefers 20 °C"]);
+  });
+
+  describe("while older memories are still to be imported", () => {
+    beforeEach(() => {
+      store.importPending = true;
+    });
+
+    it("answers without memories and refuses to read, learn, delete or clear", async () => {
+      expect(await store.getFactsWithinTokenLimit("default", 1000, "hi")).toEqual([]);
+      for (const action of [
+        () => store.getFacts("default"),
+        () => store.addFacts("default", [{ content: "New fact", category: "preference" }]),
+        () => store.addFactIfNew("default", "New fact", "preference"),
+        () => store.deleteFact("default", "x"),
+        () => store.deleteReplaced("default", "x"),
+        () => store.clearUserFacts("default"),
+        () => store.listUsers(),
+      ]) {
+        await expect(action()).rejects.toThrow(/not been moved/);
+      }
+      expect(stored()).toEqual([]);
+    });
+  });
+
+  describe("import", () => {
+    const at = (day: number) => new Date(Date.UTC(2026, 10, day));
+
+    it("keeps text, category, confidence and dates, and folds duplicates", async () => {
+      store.importPending = true;
+      const record = store.importFacts([
+        { userId: "default", content: "Name is Jure.", category: "identity", confidence: 0.9, createdAt: at(5) },
+        { userId: "default", content: "name is jure", category: "identity", confidence: 0.8, createdAt: at(9) },
+        { userId: "ana", content: "Name is Jure.", category: "identity", confidence: 0.7, createdAt: at(1) },
+      ]);
+
+      expect(record).toMatchObject({ users: 2, facts: 2, duplicates: 1 });
+      expect(store.importPending).toBe(false);
+      expect(await store.getFacts("default")).toEqual([
+        expect.objectContaining({
+          content: "Name is Jure.",
+          category: "identity",
+          confidence: 0.9,
+          createdAt: at(5),
+          confirmedAt: at(9),
+        }),
+      ]);
+      expect(await contents("ana")).toEqual(["Name is Jure."]);
+    });
+
+    it("is recorded together with the facts, and only once", async () => {
+      expect(store.importRecord()).toBeNull();
+      expect(() =>
+        store.importFacts([
+          { userId: "default", content: "Fine", category: "identity", confidence: 1, createdAt: at(1) },
+          { userId: "default", content: null as unknown as string, category: "identity", confidence: 1, createdAt: at(1) },
+        ])
+      ).toThrow();
+      expect(store.importRecord()).toBeNull();
+      expect(stored()).toEqual([]);
+
+      store.importFacts([]);
+      expect(store.importRecord()).toMatchObject({ facts: 0, at: expect.any(String) });
+      expect(() => store.importFacts([])).toThrow(/already/);
+    });
+  });
+
+  it("refuses a file written by a newer version instead of guessing", () => {
+    store.close();
+    const db = new Database(file);
+    db.pragma("user_version = 99");
+    db.close();
+    expect(() => new SqliteMemoryStore(file)).toThrow(/newer version/);
+    const back = new Database(file);
+    back.pragma("user_version = 1");
+    back.close();
+    store = new SqliteMemoryStore(file);
+  });
+});

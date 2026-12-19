@@ -42,16 +42,14 @@ const ConfigSchema = z
       // out as a truthy string. .prefault() runs it through the transform.
       .prefault("false"),
 
-    // Memory - Shodh (required)
-    shodhUrl: z.string().url("SHODH_URL is required"),
-    shodhApiKey: z.string().min(1, "SHODH_API_KEY is required"),
-    // Shodh serves this server only (set by the add-on). See ShodhConfig.
-    shodhDedicated: z
-      .string()
-      .optional()
-      .transform((v) => v === "true"),
-
-    // Memory settings
+    // Long-term memory
+    memoryDbPath: z.string().default("/data/memory.db"),
+    // Where memories from before the move to memoryDbPath are: the data folder
+    // of Shodh Memory, which the server then starts itself, or the address of
+    // one that is running. Read once, see memory/shodh-import.ts.
+    shodhStorage: z.string().optional(),
+    shodhUrl: z.string().url().optional(),
+    shodhApiKey: z.string().optional(),
     memoryTokenLimit: z.coerce.number().default(3000),
     memoryCleanupIntervalHours: z.coerce.number().min(0).default(6),
 
@@ -153,9 +151,10 @@ export function loadConfig(): Config {
     haUrl: process.env.HA_URL,
     haToken: process.env.HA_TOKEN,
     haSkipTlsVerify: process.env.HA_SKIP_TLS_VERIFY,
-    shodhUrl: process.env.SHODH_URL,
-    shodhApiKey: process.env.SHODH_API_KEY,
-    shodhDedicated: process.env.SHODH_DEDICATED,
+    memoryDbPath: emptyToUndefined(process.env.MEMORY_DB_PATH),
+    shodhStorage: emptyToUndefined(process.env.SHODH_STORAGE),
+    shodhUrl: emptyToUndefined(process.env.SHODH_URL),
+    shodhApiKey: emptyToUndefined(process.env.SHODH_API_KEY),
     memoryTokenLimit: process.env.MEMORY_TOKEN_LIMIT,
     memoryCleanupIntervalHours: emptyToUndefined(process.env.MEMORY_CLEANUP_INTERVAL_HOURS),
     conversationStorage: emptyToUndefined(process.env.CONVERSATION_STORAGE),

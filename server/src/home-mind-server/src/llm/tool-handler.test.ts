@@ -849,12 +849,10 @@ describe("extractAndStoreFacts", () => {
 
   beforeEach(() => {
     memory = {
-      getFacts: vi.fn().mockResolvedValue([
+      getFactsWithinTokenLimit: vi.fn().mockResolvedValue([
         { id: "old-1", content: "old fact", category: "preference" },
       ]),
-      addFact: vi.fn().mockResolvedValue("new-id"),
       addFacts: vi.fn().mockResolvedValue(["new-id"]),
-      deleteFact: vi.fn().mockResolvedValue(true),
     } as unknown as IMemoryStore;
 
     extractor = {
@@ -873,22 +871,22 @@ describe("extractAndStoreFacts", () => {
     vi.clearAllMocks();
   });
 
-  it("calls getFacts, extract, deleteFact for replaced, addFacts for new", async () => {
+  it("shows the extractor the memory, and stores new facts together with what they replace", async () => {
     const count = await extractAndStoreFacts(
       memory,
       extractor,
+      3000,
       "user-1",
       "I prefer 22",
       "Got it!"
     );
 
-    expect(memory.getFacts).toHaveBeenCalledWith("user-1");
+    expect(memory.getFactsWithinTokenLimit).toHaveBeenCalledWith("user-1", 3000, "I prefer 22");
     expect(extractor.extract).toHaveBeenCalledWith("I prefer 22", "Got it!", [
       { id: "old-1", content: "old fact", category: "preference" },
     ]);
-    expect(memory.deleteFact).toHaveBeenCalledWith("user-1", "old-1");
     expect(memory.addFacts).toHaveBeenCalledWith("user-1", [
-      { content: "User prefers 22°C for bedroom", category: "preference", confidence: 0.9 },
+      { content: "User prefers 22°C for bedroom", category: "preference", confidence: 0.9, replaces: ["old-1"] },
     ]);
     expect(count).toBe(1);
   });
@@ -904,6 +902,7 @@ describe("extractAndStoreFacts", () => {
     const count = await extractAndStoreFacts(
       memory,
       extractor,
+      3000,
       "user-1",
       "msg",
       "resp"
@@ -919,6 +918,7 @@ describe("extractAndStoreFacts", () => {
     const count = await extractAndStoreFacts(
       memory,
       extractor,
+      3000,
       "user-1",
       "msg",
       "resp"
@@ -926,27 +926,19 @@ describe("extractAndStoreFacts", () => {
 
     expect(count).toBe(0);
     expect(memory.addFacts).not.toHaveBeenCalled();
-    expect(memory.deleteFact).not.toHaveBeenCalled();
   });
 
-  it("does not call deleteFact when replaces is empty", async () => {
-    (extractor.extract as ReturnType<typeof vi.fn>).mockResolvedValue([
-      { content: "New fact about user preference", category: "preference", confidence: 0.8, replaces: [] },
+  it("never logs what a fact says", async () => {
+    const out = [vi.spyOn(console, "log"), vi.spyOn(console, "debug")].map((spy) => spy.mockImplementation(() => {}));
+    vi.mocked(extractor.extract).mockResolvedValue([
+      { content: "Alarm code word is bumblebee", category: "identity", confidence: 1 },
+      { content: "The bumblebee light is currently red", category: "device", confidence: 1 },
+      { content: "User's password hint is bumblebee", category: "identity", confidence: 1 },
     ]);
-
-    await extractAndStoreFacts(memory, extractor, "user-1", "msg", "resp");
-
-    expect(memory.deleteFact).not.toHaveBeenCalled();
-  });
-
-  it("does not call deleteFact when replaces is undefined", async () => {
-    (extractor.extract as ReturnType<typeof vi.fn>).mockResolvedValue([
-      { content: "New fact about user preference", category: "preference", confidence: 0.8 },
-    ]);
-
-    await extractAndStoreFacts(memory, extractor, "user-1", "msg", "resp");
-
-    expect(memory.deleteFact).not.toHaveBeenCalled();
+    await extractAndStoreFacts(memory, extractor, 3000, "user-1", "msg", "resp", ["User's password hint is bumblebee"]);
+    expect(memory.addFacts).toHaveBeenCalledOnce();
+    expect(JSON.stringify(out.map((spy) => spy.mock.calls))).not.toContain("bumblebee");
+    vi.restoreAllMocks();
   });
 
   it("filters out garbage facts before storing", async () => {
@@ -960,6 +952,7 @@ describe("extractAndStoreFacts", () => {
     const count = await extractAndStoreFacts(
       memory,
       extractor,
+      3000,
       "user-1",
       "msg",
       "resp"
@@ -967,7 +960,7 @@ describe("extractAndStoreFacts", () => {
 
     expect(count).toBe(1);
     expect(memory.addFacts).toHaveBeenCalledWith("user-1", [
-      { content: "User prefers 22°C for bedroom", category: "preference", confidence: 0.9 },
+      { content: "User prefers 22°C for bedroom", category: "preference", confidence: 0.9, replaces: [] },
     ]);
   });
 });
@@ -1068,8 +1061,7 @@ describe("handleToolCall forget_memory", () => {
     category: "identity" as const,
     confidence: 1,
     createdAt: new Date("2026-01-01T00:00:00Z"),
-    lastUsed: new Date("2026-01-01T00:00:00Z"),
-    useCount: 0,
+    confirmedAt: new Date("2026-01-01T00:00:00Z"),
   });
   const CANARY = "User's test canary word is bumblebee";
 
@@ -1189,13 +1181,28 @@ describe("handleToolCall forget_memory", () => {
   });
 
   it("reports failure when deletion fails, then a next-turn retry commits without a fresh confirm", async () => {
-    memory.deleteFact = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    memory.deleteFact = vi.fn().mockRejectedValueOnce(new Error("disk full")).mockResolvedValue(true);
     await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t1"));
     const failed = (await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t2"))) as { error?: string };
     expect(failed.error).toBeDefined();
 
     const retry = (await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t3"))) as { success?: boolean };
     expect(retry.success).toBe(true);
+  });
+
+  it("counts a fact that is gone already as forgotten", async () => {
+    memory.deleteFact = vi.fn().mockResolvedValue(false);
+    await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t1"));
+    const result = (await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t2"))) as { success?: boolean };
+    expect(result.success).toBe(true);
+  });
+
+  it("never logs what is to be forgotten", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t1"));
+    await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t2"));
+    expect(JSON.stringify(log.mock.calls)).not.toContain("bumblebee");
   });
 
   it("flags candidates and near-misses for extraction filtering too", async () => {
@@ -1286,7 +1293,7 @@ describe("extractAndStoreFacts forget filtering", () => {
 
   beforeEach(() => {
     memory = {
-      getFacts: vi.fn().mockResolvedValue([]),
+      getFactsWithinTokenLimit: vi.fn().mockResolvedValue([]),
       addFacts: vi.fn().mockResolvedValue(["new-1"]),
       deleteFact: vi.fn().mockResolvedValue(true),
     } as unknown as IMemoryStore;
@@ -1298,7 +1305,7 @@ describe("extractAndStoreFacts forget filtering", () => {
     extractor = extracted([
       { content: "User's name is HAL 9000", category: "identity", confidence: 1 },
     ]);
-    const n = await extractAndStoreFacts(memory, extractor, "user-1", "call me HAL 9000", "Got it");
+    const n = await extractAndStoreFacts(memory, extractor, 3000, "user-1", "call me HAL 9000", "Got it");
     expect(n).toBe(1);
     expect(memory.addFacts).toHaveBeenCalledWith("user-1", [
       expect.objectContaining({ content: "User's name is HAL 9000" }),
@@ -1314,6 +1321,7 @@ describe("extractAndStoreFacts forget filtering", () => {
     const n = await extractAndStoreFacts(
       memory,
       extractor,
+      3000,
       "user-1",
       "forget that my name is Jure, my name is now HAL 9000",
       "Forgotten. I'll call you HAL 9000.",
@@ -1332,6 +1340,7 @@ describe("extractAndStoreFacts forget filtering", () => {
     const n = await extractAndStoreFacts(
       memory,
       extractor,
+      3000,
       "user-1",
       "forget my name",
       "Forgotten.",
@@ -1348,6 +1357,7 @@ describe("extractAndStoreFacts forget filtering", () => {
     const n = await extractAndStoreFacts(
       memory,
       extractor,
+      3000,
       "user-1",
       "forget my canary word; also I like the bedroom at 20",
       "Done.",
@@ -1369,8 +1379,7 @@ describe("handleToolCall forget_memory — previewed memory vanishes before conf
     id, userId: "user-1", content,
     category: "identity" as const, confidence: 1,
     createdAt: new Date("2026-01-01T00:00:00Z"),
-    lastUsed: new Date("2026-01-01T00:00:00Z"),
-    useCount: 0,
+    confirmedAt: new Date("2026-01-01T00:00:00Z"),
   });
   const ctx = (turnId: string): ToolContext => ({
     conversationId: CONV, turnId, userId: "user-1", memory,
@@ -1381,6 +1390,7 @@ describe("handleToolCall forget_memory — previewed memory vanishes before conf
     memory = {
       getFacts: vi.fn().mockResolvedValue([fact("f-old", "User's name is Jure")]),
       deleteFact: vi.fn().mockResolvedValue(true),
+      deleteReplaced: vi.fn().mockResolvedValue(undefined),
     } as unknown as IMemoryStore;
   });
 
@@ -1404,6 +1414,8 @@ describe("handleToolCall forget_memory — previewed memory vanishes before conf
     expect(confirm.confirmation_required).toBeUndefined();
     expect(confirm.memory_to_forget).toBeUndefined();
     expect(memory.deleteFact).not.toHaveBeenCalled();
+    // The replaced fact is hidden, not gone: forgetting has to reach it.
+    expect(memory.deleteReplaced).toHaveBeenCalledWith("user-1", "user s name is jure");
   });
 
   it("does not hijack an unrelated forget while another preview is stale", async () => {
@@ -1432,7 +1444,7 @@ describe("handleToolCall forget_memory — previewed memory vanishes before conf
 describe("extractAndStoreFacts — one-word value swap survives (live 2.4.16 regression)", () => {
   it("keeps the new canary word while dropping a restatement of the old one", async () => {
     const memory = {
-      getFacts: vi.fn().mockResolvedValue([]),
+      getFactsWithinTokenLimit: vi.fn().mockResolvedValue([]),
       addFacts: vi.fn().mockResolvedValue(["new-1"]),
       deleteFact: vi.fn().mockResolvedValue(true),
     } as unknown as IMemoryStore;
@@ -1444,7 +1456,7 @@ describe("extractAndStoreFacts — one-word value swap survives (live 2.4.16 reg
     } as unknown as IFactExtractor;
 
     const n = await extractAndStoreFacts(
-      memory, extractor, "user-1",
+      memory, extractor, 3000, "user-1",
       "forget that my test canary word is bumblebee — my canary word is now honeybee",
       "Forgotten. I'll remember honeybee.",
       ['User\'s test canary word is "bumblebee"']

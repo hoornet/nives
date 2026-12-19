@@ -151,8 +151,7 @@ describe("OpenAIFactExtractor", () => {
         category: "preference",
         confidence: 0.8,
         createdAt: new Date(),
-        lastUsed: new Date(),
-        useCount: 1,
+        confirmedAt: new Date(),
       },
     ];
 

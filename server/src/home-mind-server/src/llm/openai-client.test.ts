@@ -112,12 +112,12 @@ describe("OpenAIChatEngine", () => {
     vi.clearAllMocks();
   });
 
-  it("asks the memory for facts without handing it the message", async () => {
+  it("asks the memory for the facts that match the message", async () => {
     mockCreate.mockResolvedValue(
       makeStream([{ choices: [{ delta: { content: "Hello" }, finish_reason: "stop" }] }])
     );
     await engine.chat({ message: "Hi", userId: "u" });
-    expect(vi.mocked(memory.getFactsWithinTokenLimit).mock.calls).toEqual([["u", 1500]]);
+    expect(vi.mocked(memory.getFactsWithinTokenLimit).mock.calls).toEqual([["u", 1500, "Hi"]]);
   });
 
   it("accumulates text from stream deltas", async () => {
@@ -803,6 +803,7 @@ describe("OpenAIChatEngine", () => {
     expect(extractAndStoreFacts).toHaveBeenCalledWith(
       memory,
       extractor,
+      1500,
       "user-1",
       "Remember I like 22°C",
       "Response",
@@ -1072,6 +1073,7 @@ describe("OpenAIChatEngine", () => {
       expect(extractAndStoreFacts).toHaveBeenCalledWith(
         memory,
         extractor,
+        1500,
         "user-1",
         "forget that my name is X",
         "Shall I forget it?",
@@ -1090,7 +1092,7 @@ describe("OpenAIChatEngine", () => {
       await engine.chat({ message: "Hello", userId: "user-1" });
 
       expect(extractAndStoreFacts).toHaveBeenCalledWith(
-        memory, extractor, "user-1", "Hello", "Hi", undefined
+        memory, extractor, 1500, "user-1", "Hello", "Hi", undefined
       );
     });
 
