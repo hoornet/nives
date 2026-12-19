@@ -260,7 +260,7 @@ describe("createFactExtractor", () => {
       "llama3.1",
       "http://192.168.1.50:11434/v1",
       undefined,
-      undefined,
+      4096,
       undefined
     );
   });
