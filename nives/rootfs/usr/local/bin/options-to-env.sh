@@ -16,13 +16,6 @@ write_env() {
     fi
 }
 
-# Generate Shodh API key on first run
-if [ ! -f /data/.shodh_key ]; then
-    openssl rand -hex 32 > /data/.shodh_key
-fi
-
-SHODH_KEY=$(cat /data/.shodh_key)
-
 # Generate the add-on's own API token on first run.
 #
 # Without this the server's auth middleware stays dormant and port 3100 is wide
@@ -35,7 +28,7 @@ if [ ! -f /data/.api_token ]; then
     openssl rand -hex 32 > /data/.api_token
     echo "[init] Generated a new API token for the Nives server"
 fi
-chmod 600 /data/.api_token /data/.shodh_key 2>/dev/null || true
+chmod 600 /data/.api_token 2>/dev/null || true
 
 API_TOKEN=$(cat /data/.api_token)
 
@@ -252,12 +245,13 @@ fi
 write_env "HA_URL" "http://supervisor/core"
 write_env "HA_TOKEN" "$SUPERVISOR_TOKEN"
 
-# --- Shodh Memory (internal, always localhost) ---
-write_env "SHODH_URL" "http://127.0.0.1:3030"
-write_env "SHODH_API_KEY" "$SHODH_KEY"
-# This Shodh runs inside the add-on and serves nobody else, so the server may
-# remove entries in it that are not facts it stored.
-write_env "SHODH_DEDICATED" "true"
+# --- Memory ---
+write_env "MEMORY_DB_PATH" "/data/memory.db"
+# Where versions up to 2.12 kept the memories. The server copies them to the
+# file above once, and deletes this folder 30 days later.
+write_env "SHODH_STORAGE" "/data/shodh"
+# The key of that earlier memory's own server, which no longer runs.
+rm -f /data/.shodh_key
 
 # --- API auth ---
 #

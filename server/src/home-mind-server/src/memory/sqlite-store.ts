@@ -101,7 +101,9 @@ export class SqliteMemoryStore implements IMemoryStore {
   constructor(file: string) {
     mkdirSync(path.dirname(file), { recursive: true });
     this.db = new Database(file);
-    this.db.pragma("journal_mode = WAL");
+    // No WAL: with one complete file, a backup taken at any moment holds it all,
+    // and a forgotten fact doesn't linger in a second one.
+    this.db.pragma("journal_mode = DELETE");
     this.db.pragma("foreign_keys = ON");
     // Overwrite deleted facts in the file instead of only unlinking them.
     this.db.pragma("secure_delete = ON");

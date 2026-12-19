@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -174,10 +174,10 @@ describe("SqliteMemoryStore", () => {
 
     it("leaves nothing readable in the file", async () => {
       const id = await learn("default", "Secret word is bumblebee");
+      expect(readFileSync(file).includes("bumblebee")).toBe(true);
       await store.deleteFact("default", id);
-      store.close();
       expect(readFileSync(file).includes("bumblebee")).toBe(false);
-      store = new SqliteMemoryStore(file);
+      expect(readdirSync(path.dirname(file))).toEqual(["memory.db"]);
     });
 
     it("clears one user's memory completely and says how many facts it had", async () => {
