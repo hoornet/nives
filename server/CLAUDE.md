@@ -5,10 +5,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Architecture
 
 ```
-HA Assist (Voice/Text) → HA Custom Component (Python) → Home Mind Server (Express/TS) → LLM API (Anthropic/OpenAI/Ollama) + Shodh Memory + HA REST API
+HA Assist (Voice/Text) → HA Custom Component (Python) → Home Mind Server (Express/TS) → LLM API (Anthropic/OpenAI/Ollama) + SQLite memory + HA REST API
 ```
 
-**Single path, no fallbacks.** All interactions flow through home-mind-server. Shodh Memory is the only memory backend (required, no SQLite fallback). LLM provider is selected via `LLM_PROVIDER` env var (default: `anthropic`).
+**Single path, no fallbacks.** All interactions flow through home-mind-server. Long-term memory is one SQLite file the server writes itself. LLM provider is selected via `LLM_PROVIDER` env var (default: `anthropic`).
 
 ### Home Layout Index
 
@@ -46,7 +46,7 @@ With the client bounded, `get_state` and `get_history` refuse an unexposed entit
 
 ### Request Flow (IChatEngine.chat)
 
-1. Load the user's facts from Shodh by tag, as many as fit `MEMORY_TOKEN_LIMIT`. The message itself never goes to Shodh, whose contextual endpoints can store what they are given
+1. Load the user's facts, all of them if they fit `MEMORY_TOKEN_LIMIT`, else the ones closest to the message (`memory/fact-selection.ts`)
 2. Refresh DeviceScanner + TopologyScanner if stale (both run in parallel via `Promise.all`)
 3. Build system prompt: static part (cached via `cache_control: ephemeral` for Anthropic, plain string for OpenAI) + dynamic part (facts + datetime + home layout + device cheat sheet)
 3. Load conversation history from `IConversationStore` (keyed by conversationId)
@@ -63,10 +63,17 @@ Provider is selected at startup by `llm/factory.ts` based on `LLM_PROVIDER` conf
 
 ### Memory Architecture
 
-- **Long-term facts**: Shodh Memory (external service, semantic search, Hebbian learning, natural decay)
+- **Long-term facts**: `SqliteMemoryStore` (`memory/sqlite-store.ts`), one file at `MEMORY_DB_PATH`.
+  - Tables: `owners` (one row per user id), `facts`, `meta` (the import record). `user_version` is the schema version; a file written by a newer version is refused.
+  - A replaced fact is hidden (`replaced_by`, `replaced_at`) and deleted after `REPLACED_FACT_DAYS`. A forgotten fact is deleted at once with its earlier versions. A unique index allows one live copy of a fact per owner.
+  - `journal_mode = DELETE` and `secure_delete = ON` are deliberate: a backup taken at any moment holds one complete file, and forgotten text doesn't stay in a WAL or in free pages.
+  - `fact-selection.ts` ranks past the token limit by words shared with the message: accents off, word beginnings compared so inflected forms match, rare words weigh more, most recently confirmed facts fill the rest. No full-text index and no embeddings.
+  - A correction reaches the store as one `addFacts` call that names what it replaces, in one transaction. `fact-resolution.ts` decides whether a learned fact is a reworded copy of one the user just asked to forget; `swapsWord` keeps corrections whose new or old value is a short word.
+  - Memories from before 2.13 are copied in once from Shodh Memory (`memory/shodh-import.ts`). While that has not worked, `importPending` makes the store refuse everything except chat without memories. See `nives/CLAUDE.md`.
+  - Never log fact text: errors and log lines say how many and whose, not what.
 - **Conversation history**: `IConversationStore` with two backends: `InMemoryConversationStore` (default, lost on restart) and `SqliteConversationStore` (persistent via `better-sqlite3`). Controlled by `CONVERSATION_STORAGE` env var (`memory` | `sqlite`). Max 20 messages/conversation. **The add-on always sets `sqlite`.** History is reply text only, with no tool calls, so the follow-up rule in `llm/prompts.ts` tells the model that; without it Haiku 5.5 reads its own correct answers as unchecked and takes them back.
-- **Known users** live in their own `users` table (sqlite) / `knownUsers` set (memory) — deliberately *not* derived from conversation rows, which `cleanupOldConversations()` prunes after 24h. Deriving them from messages is what silently disabled `MemoryCleanupJob` in every release before 2.3.3 (live logs showed "[cleanup] No known users" on every run for a week while Shodh held 67 facts).
-- **Whose memory (nives#65)**: facts are keyed by `userId`. Since 2.7.0 the integration sends its configured `user_id` on every request by default (the "Shared memory" option in its options flow); per-user buckets (HA `context.user_id`, falling back to the configured id for satellites and automations, which carry no user) are the opt-in. That fallback used to be the only behaviour and silently split households into memories that could not see each other. `memory/shared-memory.ts` holds the server half: a once-per-user-id-per-process info log (`[memory] Memory bucket ... is empty`) when a chat request's bucket is empty while another known user has facts, fire and forget; and `POST /api/memory/:userId/merge`, a one-time, non-destructive copy of every other known user's facts into `:userId` (normalised-content dedupe, sources only read, marker `memory-merges.json` next to `CONVERSATION_DB_PATH` when sqlite, in-flight calls for the same target share one run). The integration calls it from a background task on every setup while shared memory is on, retrying while the add-on boots after Core; the marker makes repeats free. Users come from `getKnownUsers()` because Shodh has no "list buckets" call, and `getFacts()` returns at most 100 facts per bucket, so that is also the most one merge copies from each.
+- **Known users** live in their own `users` table (sqlite) / `knownUsers` set (memory) — deliberately *not* derived from conversation rows, which `cleanupOldConversations()` prunes after 24h. They answer who has talked to Nives; whose memories exist is `listUsers()` on the memory store.
+- **Whose memory (nives#65)**: facts are keyed by `userId`. Since 2.7.0 the integration sends its configured `user_id` on every request by default (the "Shared memory" option in its options flow); per-user buckets (HA `context.user_id`, falling back to the configured id for satellites and automations, which carry no user) are the opt-in. That fallback used to be the only behaviour and silently split households into memories that could not see each other. `memory/shared-memory.ts` holds the server half: a once-per-user-id-per-process info log (`[memory] Memory bucket ... is empty`) when a chat request's bucket is empty while another known user has facts, fire and forget; and `POST /api/memory/:userId/merge`, a one-time, non-destructive copy of every other known user's facts into `:userId` (normalised-content dedupe, sources only read, marker `memory-merges.json` next to `CONVERSATION_DB_PATH` when sqlite, in-flight calls for the same target share one run). The integration calls it from a background task on every setup while shared memory is on, retrying while the add-on boots after Core; the marker makes repeats free. Owners come from the store's own `listUsers()`, and the copy takes every fact each one has.
 - **Entity cache**: 10-second TTL in HomeAssistantClient (invalidated after service calls)
 - **Fact categories**: baseline, preference, identity, device, pattern, correction
 - **Smart replacement**: Extractor identifies existing facts that new facts supersede (via `replaces` field)
@@ -84,19 +91,17 @@ npm run test:watch   # vitest (watch mode)
 npm run test:coverage # vitest with v8 coverage
 
 # Single test file
-npm test -- src/memory/shodh-client.test.ts
+npm test -- src/memory/sqlite-store.test.ts
 
 # Single test by name
-npm test -- -t "can check health"
+npm test -- -t "forget"
 ```
 
-Requires Shodh Memory running at SHODH_URL. For local dev: `cp .env.example .env` and fill in credentials.
+For local dev, put a `.env` next to `package.json`; `README.md` has the least it needs.
 
 ## Testing Patterns
 
 Vitest with `globals: true`. Tests mock constructors using `class` syntax in `vi.mock()` factories (not `vi.fn().mockImplementation()`) because the code uses `new`. Config tests use `vi.resetModules()` + dynamic `import()` to test different env var configurations.
-
-Integration tests (e.g., `shodh-client.test.ts`) only run when `SHODH_TEST_URL` and `SHODH_TEST_API_KEY` are set — otherwise `describe.skip`.
 
 ## Code Patterns
 
@@ -109,7 +114,7 @@ import { loadConfig } from "./config.js";
 
 **HA tool definitions** are provider-neutral `ToolDefinition[]` in `llm/tool-definitions.ts`, converted to provider format via `toAnthropicTools()` / `toOpenAITools()`. Twelve tools: `get_state`, `get_entities`, `search_entities`, `call_service`, `get_history`, `create_automation`, `list_automations`, `get_automation`, `delete_automation`, `update_automation`, `list_services`, `forget_memory`. Shared execution logic in `llm/tool-handler.ts`. `get_automation` leaves out any section that names something unexposed, and `requireExposedAutomation` refuses a replacement that would drop what such a section names. The automation create/update/delete tools run through a server-enforced confirmation gate (`llm/automation-confirmations.ts`) — first call previews, a later-turn re-call commits, **scoped by a stable identity** (entity_id for update/delete, normalized alias for create). The payload is never compared: the model reformats it wildly between turns, which is what made the v2.1.10 fingerprint approach loop forever. Create had no identity key at all until 2.3.3, so any create in a later turn confirmed any earlier create preview.
 
-`forget_memory` (conversational memory deletion, issue #54) takes a content `query` — never a fact id (ids aren't shown to the model and can't survive turns). The handler resolves it deterministically against ALL of the user's facts (`memory/fact-resolution.ts`: exact normalized match, else Dice over token sets; ambiguity → candidates, no action) and gates through the same confirm module using an `identityOverride` = the resolved fact's **normalized content** — so a reworded confirm-turn query still commits, and extraction re-adding the content under a new Shodh id between preview and confirm can't cause an id mismatch. Commit deletes every duplicate id of the content group. Every forget_memory invocation (preview, commit, ambiguous, near-miss) appends the memories it touched to `ToolContext.forgetTargets`, which both engines hand to `extractAndStoreFacts`; extraction then **runs as usual but drops any extracted fact scoring ≥ `FORGET_FILTER_THRESHOLD` (0.85) against a touched memory**. Filtering rather than suppressing is deliberate: "forget that my name is Jure, my name is now HAL 9000" must forget the old fact AND learn the new one, and a same-frame replacement scores ~0.73 while a reworded re-learn scores ~0.91 — hence the much higher threshold than resolution's 0.6. Engines pass ONE shared `ToolContext` per turn so tool calls can write `forgetTargets` back.
+`forget_memory` (conversational memory deletion, issue #54) takes a content `query` — never a fact id (ids aren't shown to the model and can't survive turns). The handler resolves it deterministically against ALL of the user's facts (`memory/fact-resolution.ts`: exact normalized match, else Dice over token sets; ambiguity → candidates, no action) and gates through the same confirm module using an `identityOverride` = the resolved fact's **normalized content** — so a reworded confirm-turn query still commits, and extraction re-adding the content under a new id between preview and confirm can't cause an id mismatch. Commit deletes every duplicate id of the content group. Every forget_memory invocation (preview, commit, ambiguous, near-miss) appends the memories it touched to `ToolContext.forgetTargets`, which both engines hand to `extractAndStoreFacts`; extraction then **runs as usual but drops any extracted fact scoring ≥ `FORGET_FILTER_THRESHOLD` (0.85) against a touched memory**. Filtering rather than suppressing is deliberate: "forget that my name is Jure, my name is now HAL 9000" must forget the old fact AND learn the new one, and a same-frame replacement scores ~0.73 while a reworded re-learn scores ~0.91 — hence the much higher threshold than resolution's 0.6. Engines pass ONE shared `ToolContext` per turn so tool calls can write `forgetTargets` back.
 
 **Tool loop is capped** at `MAX_TOOL_ITERATIONS` (8) in both engines. On the final iteration the request is re-issued with tool calling disabled (`tool_choice: "none"` / `{type: "none"}`) so a stuck model produces a written answer rather than running to the integration's 120s timeout, burning the user's allowance. Tool arguments are parsed defensively — malformed JSON becomes a retryable tool error, never an exception that fails the whole request (cheap models emit these). `/api/chat` also accepts an optional `images` array (data URLs) → forwarded as multimodal content to vision-capable models (used by the integration's `ai_task` entity for camera-snapshot analysis).
 
@@ -121,15 +126,13 @@ import { loadConfig } from "./config.js";
 
 **White light mode selection** (by `supported_color_modes`): `rgbw` → `rgbw_color: [0,0,0,255]`; `color_temp` only → `color_temp_kelvin`; `xy`/`hs`/`rgb` (RGB-only, no white channel) → `rgb_color: [255,255,255]`. RGB-only lights (e.g. Gledopto GL-C-008P) cannot render `color_temp_kelvin` even though HA accepts it — they need explicit RGB values.
 
-**Shodh type mapping**: Our fact categories map to Shodh memory types (e.g., `baseline` → `Observation`, `preference` → `Preference`) in `shodh-client.ts`.
-
 **Self-signed TLS**: HA client uses undici Agent with `rejectUnauthorized: false` when `HA_SKIP_TLS_VERIFY=true`. Those requests go through the `undici` package's own `fetch` (`HomeAssistantClient.send`), never Node's global `fetch`: Node bundles its own undici of another major (Node 24 has 7, the package is 8) and rejects the package's Agent with `UND_ERR_INVALID_ARG`. `ha/client-tls.test.ts` guards it. Note: when the server runs in Docker and connects to HA over LAN, use `http://` in `HA_URL` — HA typically only serves HTTPS via add-ons or reverse proxies (e.g. Tailscale), not on the raw LAN IP. Using `https://` against a plain HTTP endpoint causes SSL handshake failures even with `HA_SKIP_TLS_VERIFY=true`.
 
 **Token estimation**: Uses `content.length / 4` as rough token count (4 chars ≈ 1 token) for fact budget limiting.
 
 **JSON from LLMs**: Both fact extractors strip markdown code fences (`` ```json ... ``` ``) before `JSON.parse()` — LLMs sometimes wrap JSON responses.
 
-**Startup sequence**: Server checks Shodh health (`memory.isHealthy()`) and exits with `process.exit(1)` if unhealthy, before Express starts listening. Graceful shutdown handles SIGTERM/SIGINT and calls `memory.close()`.
+**Startup sequence**: the memory file is opened first and, once, memories from before 2.13 are moved into it, both before Express starts listening. Graceful shutdown handles SIGTERM/SIGINT and calls `memory.close()`.
 
 **SSE streaming**: `/api/chat/stream` sends `event: chunk` for text, `event: done` with full response, `event: error` on failure. Calls `res.flushHeaders()` immediately. Both `/api/chat` and `/api/chat/stream` use the same `llm.chat()` internally — non-streaming just omits the `onChunk` callback.
 
@@ -152,7 +155,7 @@ return ConversationResult(response=intent_response)
 
 ## Environment Variables
 
-Server requires: `HA_URL`, `HA_TOKEN`, `SHODH_URL`, `SHODH_API_KEY`, plus the API key for the selected provider (not needed for Ollama).
+Server requires: `HA_URL`, `HA_TOKEN`, plus the API key for the selected provider (not needed for Ollama).
 
 LLM config:
 - `LLM_PROVIDER` — `anthropic` (default), `openai`, or `ollama`
@@ -164,7 +167,7 @@ LLM config:
 - Mistral has no provider value of its own. In the add-on, BYOK provider `mistral` becomes `LLM_PROVIDER=openai` + `OPENAI_BASE_URL=https://api.mistral.ai/v1` (set by `options-to-env.sh`, the same rewrite OpenRouter gets). For that host `OpenAIChatEngine` omits `stream_options` (not in Mistral's schema; the live service accepted it in a 2026-10 test, usage arrives on the last chunk regardless), and `withReasoningEffort` sends no effort but `none`: Mistral documents only `high` and `none`, and answers `high` with content as a list of thinking and text chunks, which neither the chat loop nor the fact extractor reads yet (the reply came out as `[object Object]`). Reading that shape is the follow-up that lets the guard go; models that always answer in chunks are unsupported until then
 - `REASONING_EFFORT` — optional `none|minimal|low|medium|high`, sent as `reasoning_effort` on OpenAI-compatible calls (chat and fact extraction); unset sends nothing. A model that rejects the parameter with a 400 or 422 naming it is remembered per endpoint and model (`llm/reasoning-effort.ts`) and gets it no more, so one setting is safe across models. Add-on option `reasoning_effort`
 
-Optional: `PORT` (default 3100), `API_TOKEN` (bearer token for auth — when set, all endpoints except health require it), `HA_SKIP_TLS_VERIFY`, `MEMORY_TOKEN_LIMIT` (default 3000), `LOG_LEVEL`, `CONVERSATION_STORAGE` (`memory` | `sqlite`, default `memory`), `CONVERSATION_DB_PATH` (default `/data/conversations.db`, only used when `CONVERSATION_STORAGE=sqlite`), `CUSTOM_PROMPT` (server-level default custom system prompt), `LAYOUT_FROM_EXPOSED` (default `true`; build the room map from the entities exposed to Assist), `TOOLS_FROM_EXPOSED` (default `true`; bound `get_state` / `get_entities` / `search_entities` / `get_history` / `call_service` to the entities exposed to Assist; `false` lets them reach the whole house), `TZ` (timezone for the Docker container, default `Europe/Prague` in docker-compose; Node.js uses this for `toLocaleString()` so the LLM sees correct local time)
+Optional: `PORT` (default 3100), `API_TOKEN` (bearer token for auth — when set, all endpoints except health require it), `HA_SKIP_TLS_VERIFY`, `MEMORY_DB_PATH` (default `/data/memory.db`), `MEMORY_TOKEN_LIMIT` (default 3000), `LOG_LEVEL`, `CONVERSATION_STORAGE` (`memory` | `sqlite`, default `memory`), `CONVERSATION_DB_PATH` (default `/data/conversations.db`, only used when `CONVERSATION_STORAGE=sqlite`), `CUSTOM_PROMPT` (server-level default custom system prompt), `LAYOUT_FROM_EXPOSED` (default `true`; build the room map from the entities exposed to Assist), `TOOLS_FROM_EXPOSED` (default `true`; bound `get_state` / `get_entities` / `search_entities` / `get_history` / `call_service` to the entities exposed to Assist; `false` lets them reach the whole house), `TZ` (timezone for the Docker container, default `Europe/Prague` in docker-compose; Node.js uses this for `toLocaleString()` so the LLM sees correct local time)
 
 ### Add-on startup
 
@@ -178,9 +181,7 @@ STT (optional): `STT_PROVIDER` (`openai` | `none`, default `none`), `STT_API_KEY
 
 TTS (optional): `TTS_PROVIDER` (`openai` | `none`, default `none`), `TTS_API_KEY` (overrides `OPENAI_API_KEY`), `TTS_BASE_URL` (custom OpenAI-compatible endpoint), `TTS_MODEL` (default `tts-1`), `TTS_VOICE` (default `alloy`)
 
-`SHODH_DEDICATED` (default `false`, the add-on sets `true`): this Shodh serves only this server, so entries without our `home-mind` tag are removed on start and by clearing a user's memory. Leave it off when other tools use the same Shodh.
-
-Integration tests: `SHODH_TEST_URL`, `SHODH_TEST_API_KEY`
+For the one-time move of memories from before 2.13: `SHODH_STORAGE` (Shodh's data folder, set by the add-on; the server starts Shodh on it itself) or `SHODH_URL` and `SHODH_API_KEY` (a Shodh that is already running, as with Docker Compose). Unset, there is nothing to move.
 
 ## Authentication
 
@@ -210,11 +211,11 @@ Optional bearer token auth via `API_TOKEN` env var. When set, all endpoints exce
 
 ## Deployment
 
-**How this actually ships:** as part of the Nives add-on, not standalone. The add-on's `nives/Dockerfile` builds this source in a Node stage, and s6-overlay runs it alongside Shodh in one container. Shodh comes from a **GitHub release binary** (both `linux-x64` and `linux-arm64` — the official Docker image is amd64-only), not from Docker Hub. See `nives/CLAUDE.md` for the s6 service layout and the config bridge.
+**How this actually ships:** as part of the Nives add-on, not standalone. The add-on's `nives/Dockerfile` builds this source in a Node stage, and s6-overlay runs it. See `nives/CLAUDE.md` for the s6 service layout and the config bridge.
 
 **The HA integration is not installed via HACS.** It ships inside this repo at `nives/rootfs/opt/nives/` and the `install-integration` s6 oneshot copies it into `/config/custom_components/nives/` on startup, version-gated against `manifest.json`. Users never touch HACS. (`home-mind-hacs` is the OSS sister project's own integration, independent of this one, so don't reference it here.)
 
-**Standalone dev only:** the `docker-compose.yml` in this directory runs `shodh` (port 3030) and `server` (port 3100) as two services for working on the server outside HA. That path uses the `varunshodh/shodh-memory` image, pinned by tag and digest, via a thin wrapper (`docker/shodh/Dockerfile`) that fixes volume permissions, and `scripts/deploy.sh` auto-generates `SHODH_API_KEY`. It is not how the add-on runs.
+**Standalone dev only:** the `docker-compose.yml` in this directory runs the server on port 3100 for working on it outside HA. It is not how the add-on runs. A setup from before 2.13 has a Shodh container next to it and `SHODH_API_KEY` in `.env`; the server copies its memories from there at the first start, see `README.md`.
 
 ## Known Limitations
 
