@@ -195,7 +195,7 @@ describe("createFactExtractor", () => {
     );
   });
 
-  it("passes undefined baseUrl/responseFormat/maxTokens when not set", () => {
+  it("passes undefined baseUrl/responseFormat and the default limit when not set", () => {
     const config = {
       llmProvider: "openai",
       openaiApiKey: "oai-key",
@@ -209,9 +209,21 @@ describe("createFactExtractor", () => {
       "gpt-4o-mini",
       undefined,
       undefined,
-      undefined,
+      4096,
       undefined
     );
+  });
+
+  it.each([
+    ["shrinks with a lower answer length", { maxOutputTokens: 2000 }, 2000],
+    ["keeps room for a few facts", { maxOutputTokens: 256 }, 1000],
+    ["doesn't grow with a higher answer length", { maxOutputTokens: 16000 }, 4096],
+    ["follows its own setting first", { maxOutputTokens: 2000, openaiMaxTokens: 700 }, 700],
+  ])("extraction limit %s", (_name, limits, expected) => {
+    for (const llmProvider of ["openai", "ollama"]) {
+      createFactExtractor({ llmProvider, openaiApiKey: "k", llmModel: "m", ...limits } as Config);
+      expect(OpenAIFactExtractorSpy.mock.calls.at(-1)![4]).toBe(expected);
+    }
   });
 
   it("returns OpenAIFactExtractor for ollama provider with default base URL", () => {
@@ -228,7 +240,7 @@ describe("createFactExtractor", () => {
       "llama3.1",
       "http://localhost:11434/v1",
       undefined,
-      undefined,
+      4096,
       undefined
     );
   });

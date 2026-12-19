@@ -9,6 +9,7 @@ import { LLMClient } from "./client.js";
 import { OpenAIChatEngine } from "./openai-client.js";
 import { FactExtractor } from "../memory/extractor.js";
 import { OpenAIFactExtractor } from "../memory/openai-extractor.js";
+import { EXTRACTION_OUTPUT_CAP } from "../memory/extraction-prompt.js";
 
 export function createChatEngine(
   config: Config,
@@ -41,6 +42,18 @@ export function createChatEngine(
   }
 }
 
+/**
+ * Someone who lowers the answer length because their local server refuses long
+ * requests needs the extraction request to shrink too, and the add-on has no
+ * separate setting for it. Never below 1000, which a few facts need.
+ */
+function extractionCap(config: Config): number {
+  return (
+    config.openaiMaxTokens ??
+    Math.min(EXTRACTION_OUTPUT_CAP, Math.max(1000, config.maxOutputTokens ?? EXTRACTION_OUTPUT_CAP))
+  );
+}
+
 export function createFactExtractor(config: Config): IFactExtractor {
   switch (config.llmProvider) {
     case "openai":
@@ -49,7 +62,7 @@ export function createFactExtractor(config: Config): IFactExtractor {
         config.llmModel,
         config.openaiBaseUrl,
         config.openaiResponseFormat,
-        config.openaiMaxTokens,
+        extractionCap(config),
         config.reasoningEffort
       );
     case "ollama":
@@ -58,7 +71,7 @@ export function createFactExtractor(config: Config): IFactExtractor {
         config.llmModel,
         config.ollamaBaseUrl ?? "http://localhost:11434/v1",
         config.openaiResponseFormat,
-        config.openaiMaxTokens,
+        extractionCap(config),
         config.reasoningEffort
       );
     case "anthropic":
