@@ -7,6 +7,7 @@
 
 import OpenAI from "openai";
 import type { Config } from "../config.js";
+import { loggableError } from "../llm/provider-error.js";
 
 export interface ISttService {
   transcribe(audioBuffer: Buffer, mimeType: string, filename: string, language?: string): Promise<string>;
@@ -44,13 +45,6 @@ function isRetryable(error: unknown): boolean {
     return status === 408 || status === 429 || (typeof status === "number" && status >= 500);
   }
   return false;
-}
-
-function describeError(error: unknown): string {
-  if (error instanceof OpenAI.APIError) {
-    return `${error.status ?? "no status"} ${error.message}`;
-  }
-  return error instanceof Error ? error.message : String(error);
 }
 
 /** The provider's own retry hint, if it gave one we are willing to wait for. */
@@ -151,10 +145,10 @@ export class OpenAISttService implements ISttService {
         const wait = delay === undefined ? undefined : (retryAfterMs(error) ?? delay);
         if (wait === undefined || !isRetryable(error) || waited + wait > STT_MAX_TOTAL_WAIT_MS) {
           const took = ((Date.now() - started) / 1000).toFixed(1);
-          this.log(`[stt] FAILED after ${attempt} attempt(s), ${took} s: ${describeError(error)} — ${audio}`);
+          this.log(`[stt] FAILED after ${attempt} attempt(s), ${took} s: ${String(loggableError(error))} — ${audio}`);
           throw error;
         }
-        this.log(`[stt] attempt ${attempt} failed (${describeError(error)}); retrying in ${(wait / 1000).toFixed(1)} s`);
+        this.log(`[stt] attempt ${attempt} failed (${String(loggableError(error))}); retrying in ${(wait / 1000).toFixed(1)} s`);
         waited += wait;
         await this.sleep(wait);
       }
