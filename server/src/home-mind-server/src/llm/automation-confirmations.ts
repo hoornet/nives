@@ -23,6 +23,127 @@ interface PendingPreview {
   conversationId: string;
   turnId: string;
   createdAt: number;
+  /** When that turn ended with words of the model. What nobody was shown, nobody can have agreed to. */
+  shownAt?: number;
+}
+
+/** A turn of the conversation, as far as it tells a yes from a request. */
+export interface Turn {
+  /** A nonce unique to this turn. */
+  turnId: string;
+  /** When the message came in, by `performance.now()`. */
+  arrived?: number;
+  message?: string;
+  /** How the assistant's message before it ended up: nothing if the user opened the conversation. */
+  previous?: "question" | "statement";
+}
+
+/** What was said, without case and punctuation: speech recognition varies both. */
+function wording(message = ""): string {
+  // Up and down again makes "Straße" and "STRASSE" the same.
+  const text = message.normalize("NFKC").toUpperCase().toLowerCase();
+  return text.match(/[\p{L}\p{N}]+/gu)?.join(" ") ?? text.replace(/[\p{P}\p{C}\p{M}\s]/gu, "");
+}
+
+/** Nothing anyone can see or hear: spaces and invisible characters. */
+export const isBlank = (text: string): boolean => !/[^\s\p{C}]/u.test(text);
+
+/**
+ * Whether this message can be the user's answer to the preview: it came after
+ * the user saw it, and is not the request sent again.
+ */
+function answers(entry: PendingPreview, turn: Turn): boolean {
+  if (entry.turnId === turn.turnId || entry.shownAt === undefined || saysNothingAbout(entry, turn)) return false;
+  return !isRequest(conversationOf(entry.conversationId), turn);
+}
+
+/** An empty message, or one that came in before the preview was shown: the preview stays as it is. */
+function saysNothingAbout(entry: PendingPreview, turn: Turn): boolean {
+  if (entry.shownAt === undefined) return false;
+  return (turn.arrived ?? Infinity) < entry.shownAt || (turn.message !== undefined && wording(turn.message) === "");
+}
+
+/**
+ * What was said when something that needs a yes was asked for, by conversation
+ * and wording: the same words again are the request sent once more, by a client
+ * or an impatient user, also when the model had asked which one was meant or
+ * had said nothing in between.
+ *
+ * But the user may have been answering already: "Reply yes to go on." "Yes."
+ * makes the model call the tool, and the same "Yes." then has to count. So a
+ * few words after a question are no request, and where it is unclear the user
+ * is asked once more, not forever. Only what opened the conversation can't have
+ * been an answer.
+ */
+interface Request {
+  conversationId: string;
+  /** The turn it was first said in. */
+  turnId: string;
+  /** It turned out to be a yes in that turn, so it may be one again. */
+  wasYes: boolean;
+  opening: boolean;
+  /** The turn in which it was not taken for a yes. The next time it is. */
+  refusedIn?: string;
+  at: number;
+}
+const requests = new Map<string, Request>();
+
+/** A memory's previews also carry whose memory it is, after a NUL. */
+const conversationOf = (conversationId: string) => conversationId.split("\u0000")[0];
+
+const requestKey = (conversationId: string, turn: Turn) => JSON.stringify([conversationId, wording(turn.message)]);
+
+function requestsIn(conversationId: string): Request[] {
+  return [...requests.values()].filter((request) => request.conversationId === conversationId);
+}
+
+/** Call when a tool that needs a yes is used, whether or not it gets as far as a preview. */
+export function noteRequest(conversationId: string, turn: Turn): void {
+  const now = Date.now();
+  pruneExpired(now);
+  // What was asked for stays known for as long as the user goes on about it.
+  for (const request of requestsIn(conversationId)) request.at = now;
+  const said = wording(turn.message);
+  const known = requests.get(requestKey(conversationId, turn));
+  if (said === "" || (known && (!known.wasYes || known.turnId === turn.turnId))) return;
+  if (turn.previous === "question" && said.split(" ").length <= 3) return;
+  noteMessage(conversationId, turn, false);
+}
+
+/** Something new was asked for or agreed to: whatever was said before gets asked about afresh. */
+function noteMessage(conversationId: string, turn: Turn, wasYes: boolean): void {
+  for (const request of requestsIn(conversationId)) request.refusedIn = undefined;
+  const opening = turn.previous === undefined && !wasYes;
+  const { turnId } = turn;
+  requests.set(requestKey(conversationId, turn), { conversationId, turnId, wasYes, opening, at: Date.now() });
+}
+
+/** Whether this message, which came after the user was asked, is the request again rather than an answer. */
+function isRequest(conversationId: string, turn: Turn): boolean {
+  const known = requests.get(requestKey(conversationId, turn));
+  if (!known || known.wasYes || known.turnId === turn.turnId) return false;
+  if (known.opening) return true;
+  known.refusedIn ??= turn.turnId;
+  return known.refusedIn === turn.turnId;
+}
+
+/** Whether something previewed in this turn still has to be put to the user. */
+export function hasUnshown(turnId: string): boolean {
+  return [...pending.values()].some((entry) => entry.turnId === turnId && entry.shownAt === undefined);
+}
+
+/** A tool result the user has to answer: nothing has been done yet, so silence or "Done." would mislead. */
+export function awaitsUser(result: unknown): boolean {
+  const fields = (result ?? {}) as Record<string, unknown>;
+  return Boolean(fields.confirmation_required || fields.needs_disambiguation || fields.no_match);
+}
+
+/**
+ * The model answered in this turn. That it asked about what it previewed is
+ * taken from the prompt; the wording, in any language, can't be checked here.
+ */
+export function markShown(turnId: string): void {
+  for (const entry of pending.values()) if (entry.turnId === turnId) entry.shownAt ??= performance.now();
 }
 
 const TTL_MS = 15 * 60 * 1000; // 15 minutes
@@ -63,6 +184,9 @@ function slotKey(
 function pruneExpired(now: number): void {
   for (const [key, entry] of pending) {
     if (now - entry.createdAt > TTL_MS) pending.delete(key);
+  }
+  for (const [key, request] of requests) {
+    if (now - request.at > TTL_MS) requests.delete(key);
   }
 }
 
@@ -160,7 +284,7 @@ export function isConfirmed(
   conversationId: string,
   toolName: string,
   input: Record<string, unknown>,
-  turnId: string,
+  turn: Turn,
   identityOverride?: string
 ): boolean {
   const key = slotKey(conversationId, toolName, input, identityOverride);
@@ -171,8 +295,9 @@ export function isConfirmed(
       return false;
     }
     // A later turn → a real user reply happened in between.
-    if (entry.turnId !== turnId) {
+    if (answers(entry, turn)) {
       pending.delete(key);
+      noteMessage(conversationOf(conversationId), turn, true);
       return true;
     }
     return false;
@@ -191,15 +316,15 @@ export function isConfirmed(
       pending.delete(candidateKey);
       continue;
     }
-    if (candidate.turnId === turnId) continue;
     const score = aliasSimilarity(wanted, candidateKey.slice(prefix.length));
-    if (score > bestScore) {
+    if (score >= ALIAS_MATCH_THRESHOLD && score > bestScore && answers(candidate, turn)) {
       bestScore = score;
       bestKey = candidateKey;
     }
   }
-  if (bestKey !== undefined && bestScore >= ALIAS_MATCH_THRESHOLD) {
+  if (bestKey !== undefined) {
     pending.delete(bestKey);
+    noteMessage(conversationOf(conversationId), turn, true);
     return true;
   }
   return false;
@@ -214,19 +339,34 @@ export function isConfirmed(
  * again immediately, and got a fresh preview because the slot was gone.
  *
  * The slot is stored with an empty turn id, which no real turn equals, so the
- * "earlier turn" rule passes for whichever turn retries.
+ * "earlier turn" rule passes for whichever turn retries. With the turn's own id
+ * only a later turn may retry: a memory that could not be deleted. A message
+ * that came in before `since` may not: it knew nothing of the yes or the failure.
  */
 export function rearmConfirmation(
   conversationId: string,
   toolName: string,
   input: Record<string, unknown>,
-  identityOverride?: string
+  since: number,
+  identityOverride?: string,
+  turnId = ""
 ): void {
   pending.set(slotKey(conversationId, toolName, input, identityOverride), {
     conversationId,
-    turnId: "",
+    turnId,
     createdAt: Date.now(),
+    shownAt: since,
   });
+}
+
+/** Where the same automation was previewed in an earlier turn under another alias: one yes must not create it twice. */
+function reworded(conversationId: string, input: Record<string, unknown>, turn: Turn): string[] {
+  const prefix = slotKey(conversationId, "create_automation", {}, "");
+  const alias = normalizeAlias(input.alias);
+  return [...pending]
+    .filter(([key, entry]) => key.startsWith(prefix) && entry.turnId !== turn.turnId)
+    .map(([key]) => key)
+    .filter((key) => aliasSimilarity(alias, key.slice(prefix.length)) >= ALIAS_MATCH_THRESHOLD);
 }
 
 /** Record that a change was previewed (awaiting the user's confirmation). */
@@ -234,16 +374,18 @@ export function recordPreview(
   conversationId: string,
   toolName: string,
   input: Record<string, unknown>,
-  turnId: string,
+  turn: Turn,
   identityOverride?: string
 ): void {
-  const now = Date.now();
-  pruneExpired(now);
-  pending.set(slotKey(conversationId, toolName, input, identityOverride), {
-    conversationId,
-    turnId,
-    createdAt: now,
-  });
+  const key = slotKey(conversationId, toolName, input, identityOverride);
+  const earlier = [key, ...(toolName === "create_automation" ? reworded(conversationId, input, turn) : [])];
+  if (earlier.some((k) => pending.has(k) && saysNothingAbout(pending.get(k)!, turn))) return;
+  // The model's own retry in the turn that failed (see rearmConfirmation) changes nothing either.
+  const own = pending.get(key);
+  if (own?.turnId === turn.turnId && own.shownAt !== undefined) return;
+  for (const k of earlier) pending.delete(k);
+  noteRequest(conversationOf(conversationId), turn);
+  pending.set(key, { conversationId, turnId: turn.turnId, createdAt: Date.now() });
 }
 
 /**
@@ -279,8 +421,10 @@ export function clearIdentity(conversationId: string, toolName: string, identity
 /** Drop ALL of a conversation's pending previews (e.g. the user changed their mind). */
 export function clearConfirmation(conversationId: string): void {
   for (const [key, entry] of pending) {
-    // A memory's previews also carry whose memory it is, after a NUL.
-    if (entry.conversationId.split("\u0000")[0] === conversationId) pending.delete(key);
+    if (conversationOf(entry.conversationId) === conversationId) pending.delete(key);
+  }
+  for (const [key, request] of requests) {
+    if (request.conversationId === conversationId) requests.delete(key);
   }
 }
 

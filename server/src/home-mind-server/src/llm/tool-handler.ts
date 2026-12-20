@@ -5,7 +5,9 @@ import type { IFactExtractor } from "./interface.js";
 import type { ExtractedFact } from "../memory/types.js";
 import { filterFacts } from "../memory/fact-patterns.js";
 import {
+  type Turn,
   isConfirmed,
+  noteRequest,
   recordPreview,
   describePending,
   pendingIdentities,
@@ -32,10 +34,8 @@ import { describeToolFailure, describeToolInput } from "./log-input.js";
  * writes `suppressExtraction` back onto it, and a fresh literal per call would
  * silently drop the flag.
  */
-export interface ToolContext {
+export interface ToolContext extends Partial<Turn> {
   conversationId?: string;
-  /** A nonce unique to this assistant turn (one per chat() call). */
-  turnId?: string;
   /** The requesting user — required for memory tools. */
   userId?: string;
   /** The memory store — required for memory tools. */
@@ -75,10 +75,26 @@ async function alreadyGoneResult(
   for (const identity of pendingIdentities(conversationId, "forget_memory")) {
     if (present.has(identity)) continue; // still there → ordinary confirm flow
     if (contentSimilarity(query, identity) < MATCH_THRESHOLD) continue; // unrelated pending forget
-    // Replaced is only hidden. The user asked for it to be gone.
-    await memory.deleteReplaced(userId, identity);
-    clearIdentity(conversationId, "forget_memory", identity);
     noteForgetTargets(ctx, identity);
+    // Replaced is only hidden. With the user's yes it goes for good.
+    const turn = { ...ctx, turnId: ctx.turnId ?? "" };
+    if (!isConfirmed(conversationId, "forget_memory", {}, turn, identity)) {
+      recordPreview(conversationId, "forget_memory", {}, turn, identity);
+      return {
+        confirmation_required: true,
+        memory_to_forget: identity,
+        message:
+          "NOTHING has been deleted yet. A newer memory has replaced this one, so it is no longer used; its old text would be deleted for good after 30 days. Tell the user so and ask whether to delete it now. Then STOP. After they say yes in their NEXT message, call forget_memory again with the same query.",
+      };
+    }
+    try {
+      await memory.deleteReplaced(userId, identity);
+    } catch (err) {
+      console.error("[memory] Could not delete a replaced fact:", err);
+      rearmConfirmation(conversationId, "forget_memory", {}, performance.now(), identity, turn.turnId);
+      return { error: COULD_NOT_DELETE };
+    }
+    clearIdentity(conversationId, "forget_memory", identity);
     return {
       already_gone: true,
       message:
@@ -87,6 +103,9 @@ async function alreadyGoneResult(
   }
   return null;
 }
+
+const COULD_NOT_DELETE =
+  "The memory service could not delete that right now. Tell the user it didn't work and to ask again in a moment — a repeat request will delete it straight away without another confirmation.";
 
 /** A yes counts only for the person whose memory the preview was about. */
 const gateOf = (conversationId: string, userId: string) => `${conversationId}\u0000${userId}`;
@@ -125,11 +144,11 @@ function gateAutomationChange(
     };
   }
 
-  if (isConfirmed(conversationId, toolName, input, turnId)) {
+  if (isConfirmed(conversationId, toolName, input, { ...ctx, turnId })) {
     return { proceed: true };
   }
 
-  recordPreview(conversationId, toolName, input, turnId);
+  recordPreview(conversationId, toolName, input, { ...ctx, turnId });
   return {
     proceed: false,
     response: {
@@ -216,6 +235,9 @@ export async function handleToolCall(
   // Set once a confirmed automation change is being written to Home Assistant;
   // only a failure after that point hands the confirmation back.
   let committing = false;
+  if (ctx?.conversationId && ctx.turnId && (toolName === "forget_memory" || GATED_AUTOMATION_TOOLS.has(toolName))) {
+    noteRequest(ctx.conversationId, { ...ctx, turnId: ctx.turnId });
+  }
 
   try {
     let result: unknown;
@@ -561,8 +583,8 @@ export async function handleToolCall(
           };
           break;
         }
-        if (!isConfirmed(conversationId, "forget_memory", input, turnId, group.key)) {
-          recordPreview(conversationId, "forget_memory", input, turnId, group.key);
+        if (!isConfirmed(conversationId, "forget_memory", input, { ...ctx, turnId }, group.key)) {
+          recordPreview(conversationId, "forget_memory", input, { ...ctx, turnId }, group.key);
           result = {
             confirmation_required: true,
             memory_to_forget: group.content,
@@ -577,12 +599,11 @@ export async function handleToolCall(
           for (const id of group.ids) await memory.deleteFact(userId, id);
         } catch (err) {
           console.error("[memory] Could not delete a fact:", err);
-          // Re-arm the slot with the CURRENT turnId so a "try again" next turn
-          // commits immediately instead of restarting the confirm dance.
-          recordPreview(conversationId, "forget_memory", input, turnId, group.key);
+          // Re-arm the slot so a "try again" commits immediately instead of
+          // restarting the confirm dance.
+          rearmConfirmation(conversationId, "forget_memory", input, performance.now(), group.key, turnId);
           result = {
-            error:
-              "The memory service could not delete that right now. Tell the user it didn't work and to ask again in a moment — a repeat request will delete it straight away without another confirmation.",
+            error: COULD_NOT_DELETE,
           };
           break;
         }
@@ -614,7 +635,7 @@ export async function handleToolCall(
     // another preview: the user is not asked the same question twice for one
     // yes. Only a failure while writing counts.
     if (committing && GATED_AUTOMATION_TOOLS.has(toolName) && ctx?.conversationId) {
-      rearmConfirmation(ctx.conversationId, toolName, input);
+      rearmConfirmation(ctx.conversationId, toolName, input, ctx.arrived ?? 0);
       return {
         error: message,
         message:

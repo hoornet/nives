@@ -9,6 +9,7 @@ import { buildSystemPromptText } from "./prompts.js";
 import { TOOL_DEFINITIONS, toOpenAITools } from "./tool-definitions.js";
 import { randomUUID } from "node:crypto";
 import { handleToolCall, extractAndStoreFacts, type ToolContext } from "./tool-handler.js";
+import { awaitsUser, hasUnshown, isBlank, markShown } from "./automation-confirmations.js";
 import { withTokenCap } from "./token-cap.js";
 import { withReasoningEffort } from "./reasoning-effort.js";
 import { FINAL_ANSWER_NUDGE, TOOL_CAP_HINT, withForcedAnswer } from "./forced-answer.js";
@@ -98,6 +99,7 @@ export class OpenAIChatEngine implements IChatEngine {
     request: ChatRequest,
     streamArg?: StreamCallback | ChatStreamEvents
   ): Promise<ChatResponse> {
+    const arrived = performance.now();
     const events = toStreamEvents(streamArg);
     const onChunk = events.onChunk;
     const { message, userId, conversationId, isVoice = false, customPrompt, language } = request;
@@ -107,7 +109,7 @@ export class OpenAIChatEngine implements IChatEngine {
     // ONE shared context for the whole turn — forget_memory writes
     // suppressExtraction back onto it, so per-call literals would drop the flag.
     const memoryMark = this.memory.mark();
-    const toolCtx: ToolContext = { conversationId, turnId, userId, memory: this.memory };
+    const toolCtx: ToolContext = { conversationId, turnId, message, arrived, userId, memory: this.memory };
 
     // 1. Load user's memory
     const facts = await this.memory.getFactsWithinTokenLimit(
@@ -140,6 +142,9 @@ export class OpenAIChatEngine implements IChatEngine {
       const history = await this.conversations.getConversationHistory(conversationId, 10);
       for (const msg of history) {
         messages.push({ role: msg.role, content: msg.content });
+        // Not the opening message any more, even if the model never said a word.
+        toolCtx.previous ??= "statement";
+        if (msg.role === "assistant") toolCtx.previous = /[?？]/.test(msg.content) ? "question" : "statement";
       }
     }
 
@@ -170,6 +175,8 @@ export class OpenAIChatEngine implements IChatEngine {
     let result = await this.streamCompletion(messages, onChunk, false, conversationId);
 
     let iterations = 0;
+    // Whether the last call of each tool left the user something to answer.
+    const asks = new Set<string>();
     // Run whatever tool calls arrived, whatever the finish_reason says: some
     // OpenAI-compatible endpoints report "stop" on a turn that calls tools.
     while (result.toolCalls.length > 0) {
@@ -197,6 +204,7 @@ export class OpenAIChatEngine implements IChatEngine {
       }
 
       // Execute all tool calls in parallel
+      for (const tc of result.toolCalls) asks.delete(tc.function.name);
       const toolPromises = result.toolCalls.map(async (tc: FunctionToolCall) => {
         toolsUsed.push(tc.function.name);
 
@@ -222,6 +230,7 @@ export class OpenAIChatEngine implements IChatEngine {
         }
 
         const toolResult = await handleToolCall(this.ha, tc.function.name, args, toolCtx);
+        if (awaitsUser(toolResult)) asks.add(tc.function.name);
         return {
           role: "tool" as const,
           tool_call_id: tc.id,
@@ -244,6 +253,16 @@ export class OpenAIChatEngine implements IChatEngine {
       result = await this.streamCompletion(messages, onChunk, forceAnswer, conversationId);
       if (forceAnswer) break;
     }
+
+    const question = asks.size > 0 || hasUnshown(turnId);
+        // The user has to be asked something, and the model said nothing: once more,
+    // in words. Cut off or filtered answers keep their own diagnosis.
+    if (question && isBlank(result.text) && result.toolCalls.length === 0 && !["length", "content_filter"].includes(result.finishReason ?? "")) {
+      // A tool it asks for now is not run, so it is no answer either.
+      result = { ...(await this.streamCompletion(messages, onChunk, true, conversationId)), toolCalls: [] };
+    }
+    if (isBlank(result.text)) result = { ...result, text: "" };
+    else markShown(turnId);
 
     const responseText = result.text;
 

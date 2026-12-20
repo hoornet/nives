@@ -11,7 +11,8 @@ The server (POST /api/chat/stream) sends Server-Sent Events:
     status  {"text": ...}  the server's own heads-up before a long batch of
                            tool calls; shown, never part of the reply
     done    the complete response, exactly what /api/chat would return
-    error   {"error": ...}
+    error   {"error": ..., "userMessage": ...}  the second only for a
+                           failure at the AI provider, in words for the user
 
 The chat log wants deltas: a dict with a "role" key starts a new assistant
 message, a dict with "content" appends text to the current one. Home
@@ -27,6 +28,28 @@ from collections.abc import Iterator
 from typing import Any
 
 SseEvent = tuple[str, dict[str, Any]]
+
+
+def user_message(failure: Any) -> str | None:
+    """What the server wants the user to be told about a failure, if anything.
+
+    Takes the data of an `error` event or the body of an error response.
+    """
+    if isinstance(failure, str):
+        try:
+            failure = json.loads(failure)
+        except ValueError:
+            return None
+    text = failure.get("userMessage") if isinstance(failure, dict) else None
+    return text.strip()[:300] or None if isinstance(text, str) else None
+
+
+async def error_body(response: Any) -> str:
+    """The body of an error response, or nothing: the status says enough to go on."""
+    try:
+        return await response.text(errors="replace")
+    except Exception:  # noqa: BLE001 - whatever breaks here, the server did answer
+        return ""
 
 
 class SseParser:
@@ -76,6 +99,7 @@ class DeltaBuilder:
         self._any_text = False
         self.final: dict[str, Any] | None = None
         self.error: str | None = None
+        self.user_message: str | None = None
 
     def handle(self, event: str, data: dict[str, Any]) -> Iterator[dict[str, Any]]:
         """Yield the deltas this event produces."""
@@ -111,6 +135,7 @@ class DeltaBuilder:
             return
         if event == "error":
             self.error = str(data.get("error") or "unknown error")
+            self.user_message = user_message(data)
             return
 
     def _finish(self, data: dict[str, Any]) -> Iterator[dict[str, Any]]:

@@ -9,6 +9,7 @@ import { buildSystemPrompt, type CachedSystemPrompt } from "./prompts.js";
 import { HA_TOOLS } from "./tools.js";
 import { randomUUID } from "node:crypto";
 import { handleToolCall, extractAndStoreFacts, type ToolContext } from "./tool-handler.js";
+import { isBlank, markShown } from "./automation-confirmations.js";
 import { describeLongBatch } from "./long-task.js";
 import { TOOL_CAP_HINT } from "./forced-answer.js";
 import { toStreamEvents } from "./interface.js";
@@ -76,6 +77,7 @@ export class LLMClient implements IChatEngine {
     request: ChatRequest,
     streamArg?: StreamCallback | ChatStreamEvents
   ): Promise<ChatResponse> {
+    const arrived = performance.now();
     const events = toStreamEvents(streamArg);
     const onChunk = events.onChunk;
     const { message, userId, conversationId, isVoice = false, customPrompt, language } = request;
@@ -85,7 +87,7 @@ export class LLMClient implements IChatEngine {
     // ONE shared context for the whole turn — forget_memory writes
     // suppressExtraction back onto it, so per-call literals would drop the flag.
     const memoryMark = this.memory.mark();
-    const toolCtx: ToolContext = { conversationId, turnId, userId, memory: this.memory };
+    const toolCtx: ToolContext = { conversationId, turnId, message, arrived, userId, memory: this.memory };
 
     // 1. Load user's memory
     const facts = await this.memory.getFactsWithinTokenLimit(
@@ -116,6 +118,9 @@ export class LLMClient implements IChatEngine {
       const history = await this.conversations.getConversationHistory(conversationId, 10);
       for (const msg of history) {
         messages.push({ role: msg.role, content: msg.content });
+        // Not the opening message any more, even if the model never said a word.
+        toolCtx.previous ??= "statement";
+        if (msg.role === "assistant") toolCtx.previous = /[?？]/.test(msg.content) ? "question" : "statement";
       }
     }
 
@@ -225,10 +230,13 @@ export class LLMClient implements IChatEngine {
 
     // 5. Extract final text response
     // All of it: a model that thinks can write on both sides of a thinking block.
-    const responseText = response.content
+    const written = response.content
       .filter((c): c is Anthropic.TextBlock => c.type === "text")
       .map((c) => c.text)
       .join("");
+    const responseText = isBlank(written) ? "" : written;
+
+    if (responseText !== "") markShown(turnId);
 
     // 6. Store assistant response in conversation history
     if (conversationId && responseText) {

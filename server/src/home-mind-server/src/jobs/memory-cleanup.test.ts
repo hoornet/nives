@@ -63,6 +63,16 @@ describe("MemoryCleanupJob", () => {
     job.stop();
   });
 
+  it("does not run nonstop on an interval longer than a timer can wait", async () => {
+    const job = new MemoryCleanupJob(memory, conversations, 1000);
+    job.start();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(conversations.cleanupOldConversations).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(2 ** 31);
+    expect(conversations.cleanupOldConversations).toHaveBeenCalledTimes(2);
+    job.stop();
+  });
+
   it("drops expired facts and runs the extra step, and one failing doesn't stop the rest", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const also = vi.fn().mockRejectedValue(new Error("no"));

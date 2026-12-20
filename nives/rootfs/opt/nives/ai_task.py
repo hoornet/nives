@@ -38,6 +38,7 @@ from homeassistant.util.json import json_loads
 
 from . import NivesConfigEntry
 from .const import AI_TASK_CUSTOM_PROMPT, API_CHAT_ENDPOINT, DEFAULT_TIMEOUT
+from .stream import error_body, user_message
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -117,7 +118,10 @@ class NivesAITaskEntity(ai_task.AITaskEntity):
         try:
             parsed = json_loads(_strip_code_fences(response_text))
         except ValueError as err:
-            _LOGGER.error("Nives returned non-JSON for a structured task: %s", response_text)
+            _LOGGER.error(
+                "Nives returned non-JSON for a structured task (%d characters)",
+                len(response_text),
+            )
             raise HomeAssistantError(
                 "Nives did not return valid JSON for the requested structure."
             ) from err
@@ -194,7 +198,8 @@ class NivesAITaskEntity(ai_task.AITaskEntity):
                     )
                 if response.status != 200:
                     raise HomeAssistantError(
-                        f"Nives server returned HTTP {response.status}."
+                        user_message(await error_body(response))
+                        or f"Nives server returned HTTP {response.status}."
                     )
                 body = await response.json()
         except (aiohttp.ClientError, TimeoutError) as err:
