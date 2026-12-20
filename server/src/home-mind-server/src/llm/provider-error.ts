@@ -96,10 +96,10 @@ const KNOWN_KINDS = new Set([
   "timeout_error",
 ]);
 
-/** For the caller, who may show it or read it out loud. Our own messages pass unchanged. */
-export function publicErrorMessage(error: unknown): string {
+/** What to tell whoever asked when the request to the AI provider failed. Undefined for our own errors. */
+export function providerMessage(error: unknown): string | undefined {
   const failure = quotingFailure(error);
-  if (failure === NOT_JSON) return "Received an answer that is not valid JSON.";
+  if (failure === NOT_JSON) return "The AI provider sent an answer that is not valid JSON. The server log has the details.";
   if (failure) return `The request could not be sent: ${failure}. Enter it again.`;
   if (isConnectionError(error)) return "The AI provider could not be reached. The server log has the details.";
   if (isProviderError(error)) {
@@ -108,8 +108,12 @@ export function publicErrorMessage(error: unknown): string {
     return `The AI provider returned an error${kind ? ` (${kind})` : ""}. ${hint ? `${hint} ` : ""}The server log has the details.`;
   }
   if (isSdkError(error)) return "The request to the AI provider failed. The server log has the details.";
-  return error instanceof Error ? error.message : "Unknown error";
+  return undefined;
 }
+
+/** For the caller, who may show it or read it out loud. Our own messages pass unchanged. */
+export const publicErrorMessage = (error: unknown): string =>
+  providerMessage(error) ?? (error instanceof Error ? error.message : "Unknown error");
 
 const isPlainName = (name: string): boolean => /^[a-z][\w.-]{1,60}$/i.test(name) && clean(name) === name;
 

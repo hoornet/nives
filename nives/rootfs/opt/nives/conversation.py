@@ -44,13 +44,24 @@ from .const import (
     API_CHAT_STREAM_ENDPOINT,
     DEFAULT_TIMEOUT,
 )
-from .stream import DeltaBuilder, SseParser
+from .stream import DeltaBuilder, SseParser, error_body, user_message
 
 _LOGGER = logging.getLogger(__name__)
 
 
 class UsageLimitError(Exception):
     """Raised when the Nives server returns HTTP 402 (usage limit reached)."""
+
+
+class ServerError(Exception):
+    """The server answered that the request failed. `text` is for the user."""
+
+    def __init__(self, reason: str, text: str | None) -> None:
+        """Keep the reason for the log and the words for the user apart."""
+        super().__init__(reason)
+        self.text = text or (
+            "Sorry, the Nives server returned an error. The add-on log has the details."
+        )
 
 
 class StreamUnavailable(Exception):
@@ -156,6 +167,9 @@ class NivesConversationAgent(ConversationEntity):
                 pass
         except UsageLimitError:
             return await self._usage_limit_result(user_input, conversation_id)
+        except ServerError as err:
+            _LOGGER.error("Nives server returned an error: %s", err)
+            return self._error_result(user_input, conversation_id, err.text)
         except aiohttp.ClientResponseError as err:
             _LOGGER.error("Nives server returned an error: %s", err.message)
             return self._error_result(
@@ -200,7 +214,7 @@ class NivesConversationAgent(ConversationEntity):
                 if builder.error:
                     if builder.error == "usage_limit_reached":
                         raise UsageLimitError()
-                    raise aiohttp.ClientError(builder.error)
+                    raise ServerError(builder.error, builder.user_message)
         except StreamUnavailable:
             text = await self._call_api(
                 api_url=api_url,
@@ -256,12 +270,14 @@ class NivesConversationAgent(ConversationEntity):
             if response.status == 402:
                 raise UsageLimitError()
             if response.status != 200:
-                body = (await response.text())[:300]
+                body = await error_body(response)
+                if text := user_message(body):
+                    raise ServerError(f"API error {response.status}: {body[:300]}", text)
                 raise aiohttp.ClientResponseError(
                     response.request_info,
                     response.history,
                     status=response.status,
-                    message=f"API error {response.status}: {body}",
+                    message=f"API error {response.status}: {body[:300]}",
                 )
             parser = SseParser()
             async for raw in response.content:
@@ -396,6 +412,9 @@ class NivesConversationAgent(ConversationEntity):
                 response=intent_response,
                 conversation_id=conversation_id,
             )
+        except ServerError as err:
+            _LOGGER.error("Nives server returned an error: %s", err)
+            return self._error_result(user_input, conversation_id, err.text)
         except aiohttp.ClientResponseError as err:
             # The server ANSWERED — with an error status. Saying "couldn't
             # reach the server" here sends people debugging connectivity when
@@ -503,12 +522,14 @@ class NivesConversationAgent(ConversationEntity):
                 # Capture the body: the status alone says "the server
                 # objected", the body says WHY (validation details, error
                 # codes) — and this log line is all a bug report will carry.
-                body = (await response.text())[:300]
+                body = await error_body(response)
+                if text := user_message(body):
+                    raise ServerError(f"API error {response.status}: {body[:300]}", text)
                 raise aiohttp.ClientResponseError(
                     response.request_info,
                     response.history,
                     status=response.status,
-                    message=f"API error {response.status}: {body}",
+                    message=f"API error {response.status}: {body[:300]}",
                 )
             data = await response.json()
             response_text = data.get("response")

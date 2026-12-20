@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { handleToolCall, extractAndStoreFacts, filterExtractedFacts, normalizeTimestamp, type ToolContext } from "./tool-handler.js";
-import { clearConfirmation } from "./automation-confirmations.js";
+import { clearConfirmation, markShown } from "./automation-confirmations.js";
 import type { HomeAssistantClient } from "../ha/client.js";
 import { notExposedMessage } from "../ha/exposure.js";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -10,6 +10,14 @@ import type { IMemoryStore } from "../memory/interface.js";
 import { SqliteMemoryStore } from "../memory/sqlite-store.js";
 import type { IFactExtractor } from "./interface.js";
 import type { ExtractedFact } from "../memory/types.js";
+
+/** A new turn: the user has seen the answer to the one before. */
+let previousTurn = "";
+function nextTurn(turnId: string): string {
+  if (turnId !== previousTurn) markShown(previousTurn);
+  previousTurn = turnId;
+  return turnId;
+}
 
 describe("handleToolCall", () => {
   let ha: HomeAssistantClient;
@@ -68,8 +76,8 @@ describe("handleToolCall", () => {
   let conversations = 0;
   const confirmed = async (tool: string, input: Record<string, unknown>) => {
     const conversationId = `conv-dispatch-${++conversations}`;
-    await handleToolCall(ha, tool, input, { conversationId, turnId: "preview" });
-    return handleToolCall(ha, tool, input, { conversationId, turnId: "yes" });
+    await handleToolCall(ha, tool, input, { conversationId, turnId: nextTurn("preview") });
+    return handleToolCall(ha, tool, input, { conversationId, turnId: nextTurn("yes") });
   };
 
   it("dispatches get_state to ha.getState", async () => {
@@ -524,7 +532,7 @@ describe("handleToolCall", () => {
 describe("handleToolCall confirmation gate", () => {
   let ha: HomeAssistantClient;
   const CONV = "conv-gate";
-  const ctx = (turnId: string) => ({ conversationId: CONV, turnId });
+  const ctx = (turnId: string) => ({ conversationId: CONV, turnId: nextTurn(turnId) });
   const createInput = () => ({
     alias: "Kitchen lights at 20:00",
     trigger: { platform: "time", at: "20:00:00" },
@@ -579,6 +587,22 @@ describe("handleToolCall confirmation gate", () => {
     expect(second.success).toBe(true);
   });
 
+  it("previews again when the same request is sent once more", async () => {
+    const message = "kitchen lights at eight every evening";
+    await handleToolCall(ha, "create_automation", createInput(), { ...ctx("turn-A"), message });
+    await handleToolCall(ha, "create_automation", createInput(), { ...ctx("turn-B"), message });
+    expect(ha.createAutomation).not.toHaveBeenCalled();
+    await handleToolCall(ha, "create_automation", createInput(), { ...ctx("turn-C"), message: "yes" });
+    expect(ha.createAutomation).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes a second yes for a yes when the first one answered the assistant", async () => {
+    const yes = { message: "yes", previous: "question" as const };
+    await handleToolCall(ha, "create_automation", createInput(), { ...ctx("turn-A"), ...yes });
+    await handleToolCall(ha, "create_automation", createInput(), { ...ctx("turn-B"), ...yes });
+    expect(ha.createAutomation).toHaveBeenCalledTimes(1);
+  });
+
   it("replays the live 2026-09-04 loop: reworded aliases and a rejected payload, one yes each", async () => {
     // Preview under one alias.
     await handleToolCall(ha, "create_automation", createInput(), ctx("turn-A"));
@@ -597,7 +621,8 @@ describe("handleToolCall confirmation gate", () => {
       new Error("HA API error 400: Message malformed: Expected HH:MM, HH:MM:SS at 'at[0]'")
     );
     const bad = { ...createInput(), trigger: { platform: "time", at: "2026-09-05 20:00:00" } };
-    const failed = (await handleToolCall(ha, "create_automation", bad, ctx("turn-B"))) as {
+    const turnB = { ...ctx("turn-B"), arrived: performance.now() };
+    const failed = (await handleToolCall(ha, "create_automation", bad, turnB)) as {
       error?: string;
       message?: string;
       confirmation_required?: boolean;
@@ -606,14 +631,29 @@ describe("handleToolCall confirmation gate", () => {
     expect(failed.message).toMatch(/still stands/);
     expect(failed.confirmation_required).toBeUndefined();
 
+    // A request from before the yes may not use it.
+    const older = { ...turnB, turnId: "turn-0", arrived: 0 };
+    expect(await handleToolCall(ha, "create_automation", createInput(), older)).toMatchObject({ confirmation_required: true });
+
     // The corrected retry in the SAME turn goes straight through.
-    const retry = (await handleToolCall(ha, "create_automation", createInput(), ctx("turn-B"))) as {
+    const retry = (await handleToolCall(ha, "create_automation", createInput(), turnB)) as {
       success?: boolean;
       confirmation_required?: boolean;
     };
     expect(retry.confirmation_required).toBeUndefined();
     expect(retry.success).toBe(true);
     expect(ha.createAutomation).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not take the request for a yes after its first try was refused", async () => {
+    vi.mocked(ha.checkAutomationCreate).mockRejectedValueOnce(new Error(notExposedMessage("lock.front_door")));
+    const opening = "Please automate the kitchen for me";
+    const ask = (turnId: string, message: string, previous?: "question") =>
+      handleToolCall(ha, "create_automation", createInput(), { ...ctx(turnId), message, previous });
+    expect(await ask("turn-A", opening)).toHaveProperty("error");
+    expect(await ask("turn-B", "Just the light", "question")).toMatchObject({ confirmation_required: true });
+    expect(await ask("turn-C", opening, "question")).toMatchObject({ confirmation_required: true });
+    expect(await ask("turn-D", "yes", "question")).toMatchObject({ success: true });
   });
 
   it("refuses an out-of-reach create at the preview, and leaves no confirmation behind", async () => {
@@ -1170,7 +1210,7 @@ describe("handleToolCall forget_memory", () => {
 
   const ctx = (turnId: string): ToolContext => ({
     conversationId: CONV,
-    turnId,
+    turnId: nextTurn(turnId),
     userId: "user-1",
     memory,
   });
@@ -1259,6 +1299,38 @@ describe("handleToolCall forget_memory", () => {
     expect(second.forgotten).toBe(CANARY);
   });
 
+  it("previews again when the same request is sent once more", async () => {
+    const message = "forget my test canary word";
+    await handleToolCall(ha, "forget_memory", { query: CANARY }, { ...ctx("t1"), message });
+    expect(await handleToolCall(ha, "forget_memory", { query: CANARY }, { ...ctx("t2"), message })).toMatchObject({
+      confirmation_required: true,
+    });
+    expect(memory.deleteFact).not.toHaveBeenCalled();
+    expect(await handleToolCall(ha, "forget_memory", { query: CANARY }, { ...ctx("t3"), message: "yes" })).toMatchObject({
+      success: true,
+    });
+  });
+
+  it("does not take the request for a yes after it asked which memory was meant", async () => {
+    memory.getFacts = vi.fn().mockResolvedValue([fact("f-1", "My dog is called Fido"), fact("f-2", "My dog is called Bruno")]);
+    const opening = "Please forget my dog's name";
+    const ask = (turnId: string, query: string, message: string, previous?: "question") =>
+      handleToolCall(ha, "forget_memory", { query }, { ...ctx(turnId), message, previous });
+    expect(await ask("t1", "My dog is called", opening)).toMatchObject({ needs_disambiguation: true });
+    expect(await ask("t2", "My dog is called Fido", "Fido", "question")).toMatchObject({ confirmation_required: true });
+    expect(await ask("t3", "My dog is called Fido", opening, "question")).toMatchObject({ confirmation_required: true });
+    expect(memory.deleteFact).not.toHaveBeenCalled();
+    expect(await ask("t4", "My dog is called Fido", "yes", "question")).toMatchObject({ success: true });
+  });
+
+  it("takes a second yes for a yes when the first one answered the assistant", async () => {
+    const yes = { message: "yes", previous: "question" as const };
+    await handleToolCall(ha, "forget_memory", { query: CANARY }, { ...ctx("t1"), ...yes });
+    expect(await handleToolCall(ha, "forget_memory", { query: CANARY }, { ...ctx("t2"), ...yes })).toMatchObject({
+      success: true,
+    });
+  });
+
   it("commits on a later-turn REWORDED query that resolves to the same fact", async () => {
     await handleToolCall(ha, "forget_memory", { query: "my test canary word is bumblebee" }, ctx("t1"));
     const second = (await handleToolCall(ha, "forget_memory", { query: "users test canary word is bumblebee" }, ctx("t2"))) as { success?: boolean };
@@ -1292,8 +1364,23 @@ describe("handleToolCall forget_memory", () => {
     const failed = (await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t2"))) as { error?: string };
     expect(failed.error).toBeDefined();
 
+    previousTurn = ""; // The model said nothing after the failure.
     const retry = (await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t3"))) as { success?: boolean };
     expect(retry.success).toBe(true);
+  });
+
+  it("does not delete on the model's own retry in the turn that failed", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    memory.deleteFact = vi.fn().mockRejectedValueOnce(new Error("disk full")).mockResolvedValue(true);
+    await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t1"));
+    await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t2"));
+    expect(await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t2"))).toMatchObject({ confirmation_required: true });
+    const older = { ...ctx("t2"), turnId: "t0", arrived: 0 };
+    expect(await handleToolCall(ha, "forget_memory", { query: CANARY }, older)).toMatchObject({ confirmation_required: true });
+    expect(memory.deleteFact).toHaveBeenCalledTimes(1);
+
+    previousTurn = ""; // The model said nothing after the failure.
+    expect(await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t3"))).toMatchObject({ success: true });
   });
 
   it("counts a fact that is gone already as forgotten", async () => {
@@ -1489,7 +1576,7 @@ describe("handleToolCall forget_memory — previewed memory vanishes before conf
     confirmedAt: new Date("2026-01-01T00:00:00Z"),
   });
   const ctx = (turnId: string): ToolContext => ({
-    conversationId: CONV, turnId, userId: "user-1", memory,
+    conversationId: CONV, turnId: nextTurn(turnId), userId: "user-1", memory,
   });
 
   beforeEach(() => {
@@ -1525,6 +1612,32 @@ describe("handleToolCall forget_memory — previewed memory vanishes before conf
     expect(memory.deleteFact).not.toHaveBeenCalled();
     // The replaced fact is hidden, not gone: forgetting has to reach it.
     expect(memory.deleteReplaced).toHaveBeenCalledWith("user-1", "user's name is jure");
+  });
+
+  it("asks before it deletes what was replaced, too", async () => {
+    const message = "Please forget that my name is Jure";
+    const forget = (turnId: string, said = message) =>
+      handleToolCall(ha, "forget_memory", { query: "User's name is Jure" }, { ...ctx(turnId), message: said });
+    await forget("t1");
+    memory.getFacts = vi.fn().mockResolvedValue([fact("f-new", "User's name is HAL 9000")]);
+    expect(await forget("t2")).toMatchObject({ confirmation_required: true, memory_to_forget: "user's name is jure" });
+    expect(memory.deleteReplaced).not.toHaveBeenCalled();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(memory.deleteReplaced).mockRejectedValueOnce(new Error("disk full"));
+    expect(await forget("t2b", "yes")).toHaveProperty("error");
+    vi.mocked(memory.deleteReplaced).mockClear();
+    const older = { ...ctx("t2b"), turnId: "t0", arrived: 0 };
+    expect(await handleToolCall(ha, "forget_memory", { query: "User's name is Jure" }, older)).toMatchObject({ confirmation_required: true });
+    expect(await forget("t3", "yes")).toMatchObject({ already_gone: true });
+    expect(memory.deleteReplaced).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not let the turn teach back what it asks about", async () => {
+    await handleToolCall(ha, "forget_memory", { query: "User's name is Jure" }, ctx("t1"));
+    memory.getFacts = vi.fn().mockResolvedValue([fact("f-new", "User's name is HAL 9000")]);
+    const again = { ...ctx("t2"), message: "" };
+    await handleToolCall(ha, "forget_memory", { query: "User's name is Jure" }, again);
+    expect(again.forgetTargets).toEqual(["user's name is jure"]);
   });
 
   it("a request for a memory that is there is about that one, whatever was previewed", async () => {

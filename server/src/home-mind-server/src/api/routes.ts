@@ -2,7 +2,7 @@ import { Router, Request, Response } from "express";
 import { z } from "zod";
 import multer from "multer";
 import type { IChatEngine } from "../llm/interface.js";
-import { loggableError, providerStatus, publicErrorMessage } from "../llm/provider-error.js";
+import { loggableError, providerMessage, providerStatus, publicErrorMessage } from "../llm/provider-error.js";
 import type { IMemoryStore } from "../memory/interface.js";
 import type { IConversationStore } from "../memory/types.js";
 import type { ISttService } from "../stt/stt-service.js";
@@ -145,6 +145,9 @@ export function healthCapabilities(
   };
 }
 
+/** `userMessage` only for a failure at the AI provider: Assist says it to the user instead of "HTTP 500". */
+const chatFailure = (error: unknown) => ({ error: publicErrorMessage(error), userMessage: providerMessage(error) });
+
 export function createRouter(
   llm: IChatEngine,
   memory: IMemoryStore,
@@ -188,8 +191,7 @@ export function createRouter(
       if (providerStatus(error) === 402) {
         return res.status(402).json({ error: "usage_limit_reached" });
       }
-      const message = publicErrorMessage(error);
-      res.status(500).json({ error: message });
+      res.status(500).json(chatFailure(error));
     }
   });
 
@@ -247,8 +249,7 @@ export function createRouter(
         res.end();
         return;
       }
-      const message = publicErrorMessage(error);
-      res.write(`event: error\ndata: ${JSON.stringify({ error: message })}\n\n`);
+      res.write(`event: error\ndata: ${JSON.stringify(chatFailure(error))}\n\n`);
       res.end();
     }
   });

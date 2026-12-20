@@ -1,12 +1,23 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import {
+  type Turn,
+  markShown,
   recordPreview,
   isConfirmed,
+  noteRequest,
   rearmConfirmation,
   clearConfirmation,
   describePending,
   previewNotes,
 } from "./automation-confirmations.js";
+
+const turn = (turnId: string, rest: Partial<Turn> = {}): Turn => ({ turnId, ...rest });
+
+/** A preview in a turn whose answer the user got to see. */
+function previewed(...args: Parameters<typeof recordPreview>): void {
+  recordPreview(...args);
+  markShown(args[3].turnId);
+}
 
 describe("automation confirmations", () => {
   const conv = "conv-1";
@@ -20,34 +31,195 @@ describe("automation confirmations", () => {
   beforeEach(() => clearConfirmation(conv));
 
   it("confirms a create in a LATER turn after a recorded preview", () => {
-    recordPreview(conv, "create_automation", create(), "turn-1");
-    expect(isConfirmed(conv, "create_automation", create(), "turn-2")).toBe(true);
+    previewed(conv, "create_automation", create(), turn("turn-1"));
+    expect(isConfirmed(conv, "create_automation", create(), turn("turn-2"))).toBe(true);
   });
 
   it("does NOT confirm in the same turn the preview was recorded", () => {
-    recordPreview(conv, "create_automation", create(), "turn-1");
-    expect(isConfirmed(conv, "create_automation", create(), "turn-1")).toBe(false);
+    previewed(conv, "create_automation", create(), turn("turn-1"));
+    expect(isConfirmed(conv, "create_automation", create(), turn("turn-1"))).toBe(false);
+  });
+
+  it("does not take a preview nobody was shown for a yes", () => {
+    recordPreview(conv, "create_automation", create(), turn("turn-1"));
+    expect(isConfirmed(conv, "create_automation", create(), turn("turn-2"))).toBe(false);
+    markShown("turn-1");
+    expect(isConfirmed(conv, "create_automation", create(), turn("turn-2"))).toBe(true);
+  });
+
+  const sent = (turnId: string, message: string, previous?: Turn["previous"], answered = true) => {
+    noteRequest(conv, turn(turnId, { message, previous }));
+    const confirmed = isConfirmed(conv, "create_automation", create(), turn(turnId, { message, previous }));
+    // Twice: a model may call the tool again in the same turn.
+    for (let call = 0; call < 2 && !confirmed; call++) recordPreview(conv, "create_automation", create(), turn(turnId, { message, previous }));
+    if (answered) markShown(turnId);
+    return confirmed;
+  };
+
+  it("never takes the request that opened the conversation for a yes", () => {
+    for (const ask of ["Please do that thing now", "Pozabi moje ime", "🗑️", "Vergiss meine Straße", "Forget Caf\u00e9 Central now"]) {
+      expect(sent("turn-1", ask)).toBe(false);
+      expect(sent("turn-2", ask.normalize("NFD").toUpperCase(), "question")).toBe(false);
+      expect(sent("turn-3", ask + "!", "question")).toBe(false);
+      expect(sent("turn-4", "ja", "question")).toBe(true);
+    }
+    for (const trash of ["\u{1F5D1}\uFE0F", "\u{1F5D1}"]) {
+      expect(sent(`turn-${trash}`, trash)).toBe(false);
+    }
+  });
+
+  it("remembers what opened the conversation until the user was asked", () => {
+    for (const between of [" ", "What happened?"]) {
+      const ask = `Please forget it now ${between}`;
+      expect(sent("turn-1", ask, undefined, false)).toBe(false);
+      expect(sent("turn-2", between, "statement")).toBe(false);
+      expect(sent("turn-3", ask, "question")).toBe(false);
+      expect(sent("turn-4", "yes", "question")).toBe(true);
+    }
+  });
+
+  it("keeps a later request in mind when an empty message comes in between", () => {
+    const ask = "Please forget it now";
+    expect(sent("turn-1", ask, "statement", false)).toBe(false);
+    expect(sent("turn-2", " ", "statement")).toBe(false);
+    expect(sent("turn-3", ask, "question")).toBe(false);
+    expect(sent("turn-4", ask, "question")).toBe(true);
+  });
+
+  it("asks twice again once the request has been carried out", () => {
+    const ask = "Please forget it now";
+    for (const round of ["a", "b"]) {
+      expect(sent(`${round}-1`, ask, "statement")).toBe(false);
+      expect(sent(`${round}-2`, ask, "question")).toBe(false);
+      expect(sent(`${round}-3`, "yes", "question")).toBe(true);
+    }
+  });
+
+  it("keeps the request in mind while the user goes on about it", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const ask = "Please forget it now";
+      for (const [turnId, message] of [["turn-1", ask], ["turn-2", "Which one?"], ["turn-3", ask]] as const) {
+        expect(sent(turnId, message, turnId === "turn-1" ? undefined : "statement", turnId !== "turn-1")).toBe(false);
+        vi.setSystemTime(Date.now() + 10 * 60 * 1000);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("knows a request that led to a question before it led to a preview", () => {
+    for (const [ask, previous] of [["Please forget the dog's name", undefined], ["Please forget the other name", "statement"]] as const) {
+      noteRequest(conv, turn("turn-1", { message: ask, previous }));
+      expect(sent("turn-2", "Fido", "question")).toBe(false);
+      expect(sent("turn-3", ask, "question")).toBe(false);
+      expect(sent("turn-4", ask, "question")).toBe(previous !== undefined);
+      clearConfirmation(conv);
+    }
+  });
+
+  it("lets the same words agree to one thing after another", () => {
+    const yes = "yes please do it";
+    expect(sent("turn-1", "Please forget it now", "statement")).toBe(false);
+    expect(sent("turn-2", yes, "question")).toBe(true);
+    // The same turn goes on to preview the next thing.
+    recordPreview(conv, "delete_automation", { entity_id: "automation.other" }, turn("turn-2", { message: yes, previous: "question" }));
+    markShown("turn-2");
+    expect(isConfirmed(conv, "delete_automation", { entity_id: "automation.other" }, turn("turn-3", { message: yes, previous: "question" }))).toBe(true);
+  });
+
+  it("keeps the requests of one preview apart when two end in silence", () => {
+    const ask = "Please forget my Dublin address";
+    recordPreview(conv, "delete_automation", { entity_id: "automation.other" }, turn("turn-1", { message: "Forget my Paris address" }));
+    expect(sent("turn-2", ask, "statement", false)).toBe(false);
+    expect(sent("turn-3", " ", "statement")).toBe(false);
+    expect(sent("turn-4", ask, "question")).toBe(false);
+  });
+
+  it("does not count a question about another automation", () => {
+    const ask = "Please set up my automations";
+    const said = (turnId: string) => turn(turnId, { message: ask, previous: "statement" });
+    recordPreview(conv, "create_automation", { alias: "Cooling on above 24" }, said("turn-1"));
+    markShown("turn-1");
+    for (const [turnId, confirmed] of [["turn-2", false], ["turn-3", false], ["turn-4", true]] as const) {
+      const input = { alias: "Window reminder" };
+      expect(isConfirmed(conv, "create_automation", input, said(turnId))).toBe(confirmed);
+      if (!confirmed) recordPreview(conv, "create_automation", input, said(turnId));
+      markShown(turnId);
+    }
+  });
+
+  it("takes the same yes twice when the first one answered a question", () => {
+    expect(sent("turn-1", "yes", "question")).toBe(false);
+    expect(sent("turn-2", "Yes.", "question")).toBe(true);
+  });
+
+  it("asks once more, not forever, when the first yes was hard to tell from a request", () => {
+    for (const [yes, previous] of [["yes", "statement"], ["yes please do it", "question"], ["yes please do it", "statement"]] as const) {
+      expect(sent("turn-1", yes, previous)).toBe(false);
+      expect(sent("turn-2", yes, "question")).toBe(false);
+      expect(sent("turn-3", yes, "question")).toBe(true);
+    }
+  });
+
+  it("takes nothing said for no answer", () => {
+    previewed(conv, "create_automation", create(), turn("turn-1", { message: "Forget it" }));
+    for (const nothing of [" ", "...", "\u200b"]) expect(sent("turn-2", nothing, "question")).toBe(false);
+    // Nor does it wipe out what was asked.
+    expect(sent("turn-3", "Forget it", "question")).toBe(false);
+    expect(sent("turn-4", "yes", "question")).toBe(true);
+  });
+
+  it("keeps the question when a request from before it ends later", () => {
+    const arrived = performance.now() - 1;
+    previewed(conv, "create_automation", create(), turn("turn-2"));
+    recordPreview(conv, "create_automation", create(), turn("turn-1", { arrived }));
+    expect(isConfirmed(conv, "create_automation", create(), turn("turn-3", { message: "yes" }))).toBe(true);
+  });
+
+  it("takes a message that came in before the preview was shown for no answer", () => {
+    const arrived = performance.now();
+    previewed(conv, "create_automation", create(), turn("turn-1"));
+    expect(isConfirmed(conv, "create_automation", create(), turn("turn-2", { arrived: arrived - 1 }))).toBe(false);
+    expect(isConfirmed(conv, "create_automation", create(), turn("turn-3", { arrived: performance.now() + 1 }))).toBe(true);
+  });
+
+
+  it("does not take the same request for a yes when the model gives the automation another name", () => {
+    const ask = { message: "turn the porch light on at sunset" };
+    const named = (alias: string) => [conv, "create_automation", create({ alias })] as const;
+    previewed(...named("Porch light at sunset"), turn("turn-1", ask));
+    expect(isConfirmed(...named("Sunset porch light"), turn("turn-2", ask))).toBe(false);
+    previewed(...named("Sunset porch light"), turn("turn-2", ask));
+    expect(isConfirmed(...named("Sunset porch light"), turn("turn-3", { message: "yes" }))).toBe(true);
+    // One automation, one yes: the earlier name is no second confirmation.
+    expect(isConfirmed(...named("Sunset porch light"), turn("turn-4", { message: "yes" }))).toBe(false);
+  });
+
+  it("does not take a similar name nobody was shown for a yes", () => {
+    recordPreview(conv, "create_automation", create({ alias: "Porch light at sunset" }), turn("turn-1"));
+    expect(isConfirmed(conv, "create_automation", create({ alias: "Sunset porch light" }), turn("turn-2"))).toBe(false);
   });
 
   it("does NOT confirm without a prior preview", () => {
-    expect(isConfirmed(conv, "create_automation", create(), "turn-2")).toBe(false);
+    expect(isConfirmed(conv, "create_automation", create(), turn("turn-2"))).toBe(false);
   });
 
   it("confirms a create even when the payload was reformatted (payload not compared)", () => {
     // Preview with action as an array; confirm with a wildly different shape.
-    recordPreview(conv, "create_automation", { alias: "X", trigger: [{ platform: "time", at: "12:00:00" }], action: [{ service: "notify.foo" }] }, "turn-1");
+    previewed(conv, "create_automation", { alias: "X", trigger: [{ platform: "time", at: "12:00:00" }], action: [{ service: "notify.foo" }] }, turn("turn-1"));
     const reformatted = {
       alias: "Nives: X",
       action: { service: "foo", domain: "notify", service_data: { message: "hi" } },
       trigger: { at: "12:00:00", platform: "time" },
     };
-    expect(isConfirmed(conv, "create_automation", reformatted, "turn-2")).toBe(true);
+    expect(isConfirmed(conv, "create_automation", reformatted, turn("turn-2"))).toBe(true);
   });
 
   it("is single-use — confirming consumes the preview", () => {
-    recordPreview(conv, "create_automation", create(), "turn-1");
-    expect(isConfirmed(conv, "create_automation", create(), "turn-2")).toBe(true);
-    expect(isConfirmed(conv, "create_automation", create(), "turn-3")).toBe(false);
+    previewed(conv, "create_automation", create(), turn("turn-1"));
+    expect(isConfirmed(conv, "create_automation", create(), turn("turn-2"))).toBe(true);
+    expect(isConfirmed(conv, "create_automation", create(), turn("turn-3"))).toBe(false);
   });
 
   it("does NOT confirm a create for a DIFFERENT automation than the one previewed", () => {
@@ -55,28 +227,28 @@ describe("automation confirmations", () => {
     // confirmed any earlier create preview. "Porch light at sunset?" → preview →
     // "no, forget it, turn the heating off at 11pm instead" used to commit the
     // heating automation without ever asking.
-    recordPreview(conv, "create_automation", create({ alias: "Porch light at sunset" }), "turn-1");
+    previewed(conv, "create_automation", create({ alias: "Porch light at sunset" }), turn("turn-1"));
     expect(
-      isConfirmed(conv, "create_automation", create({ alias: "Heating off at 11pm" }), "turn-2")
+      isConfirmed(conv, "create_automation", create({ alias: "Heating off at 11pm" }), turn("turn-2"))
     ).toBe(false);
   });
 
   it("confirms a create whose alias only differs by the auto prefix or casing", () => {
-    recordPreview(conv, "create_automation", create({ alias: "Porch light at sunset" }), "turn-1");
+    previewed(conv, "create_automation", create({ alias: "Porch light at sunset" }), turn("turn-1"));
     expect(
-      isConfirmed(conv, "create_automation", create({ alias: "Nives: porch light at sunset" }), "turn-2")
+      isConfirmed(conv, "create_automation", create({ alias: "Nives: porch light at sunset" }), turn("turn-2"))
     ).toBe(true);
   });
 
   it("does not confirm across different tools", () => {
-    recordPreview(conv, "create_automation", create(), "turn-1");
-    expect(isConfirmed(conv, "delete_automation", { entity_id: "automation.x" }, "turn-2")).toBe(false);
+    previewed(conv, "create_automation", create(), turn("turn-1"));
+    expect(isConfirmed(conv, "delete_automation", { entity_id: "automation.x" }, turn("turn-2"))).toBe(false);
   });
 
   it("scopes delete/update by entity_id — a different target does NOT confirm", () => {
-    recordPreview(conv, "delete_automation", { entity_id: "automation.x" }, "turn-1");
-    expect(isConfirmed(conv, "delete_automation", { entity_id: "automation.y" }, "turn-2")).toBe(false);
-    expect(isConfirmed(conv, "delete_automation", { entity_id: "automation.x" }, "turn-2")).toBe(true);
+    previewed(conv, "delete_automation", { entity_id: "automation.x" }, turn("turn-1"));
+    expect(isConfirmed(conv, "delete_automation", { entity_id: "automation.y" }, turn("turn-2"))).toBe(false);
+    expect(isConfirmed(conv, "delete_automation", { entity_id: "automation.x" }, turn("turn-2"))).toBe(true);
   });
 
   it("describePending summarizes create/update/delete", () => {
@@ -193,46 +365,46 @@ describe("several pending previews at once (an on/off pair)", () => {
     // overwrote the first, so each create found the OTHER automation pending,
     // mismatched, and re-previewed — five rounds of "shall I create these?" and
     // an empty automations.yaml.
-    recordPreview(conv, "create_automation", on, "turn-1");
-    recordPreview(conv, "create_automation", off, "turn-1");
+    previewed(conv, "create_automation", on, turn("turn-1"));
+    previewed(conv, "create_automation", off, turn("turn-1"));
 
-    expect(isConfirmed(conv, "create_automation", on, "turn-2")).toBe(true);
-    expect(isConfirmed(conv, "create_automation", off, "turn-2")).toBe(true);
+    expect(isConfirmed(conv, "create_automation", on, turn("turn-2"))).toBe(true);
+    expect(isConfirmed(conv, "create_automation", off, turn("turn-2"))).toBe(true);
   });
 
   it("still refuses to confirm in the same turn the preview was recorded", () => {
-    recordPreview(conv, "create_automation", on, "turn-1");
-    recordPreview(conv, "create_automation", off, "turn-1");
-    expect(isConfirmed(conv, "create_automation", on, "turn-1")).toBe(false);
-    expect(isConfirmed(conv, "create_automation", off, "turn-1")).toBe(false);
+    previewed(conv, "create_automation", on, turn("turn-1"));
+    previewed(conv, "create_automation", off, turn("turn-1"));
+    expect(isConfirmed(conv, "create_automation", on, turn("turn-1"))).toBe(false);
+    expect(isConfirmed(conv, "create_automation", off, turn("turn-1"))).toBe(false);
   });
 
   it("each half is single-use", () => {
-    recordPreview(conv, "create_automation", on, "turn-1");
-    expect(isConfirmed(conv, "create_automation", on, "turn-2")).toBe(true);
-    expect(isConfirmed(conv, "create_automation", on, "turn-3")).toBe(false);
+    previewed(conv, "create_automation", on, turn("turn-1"));
+    expect(isConfirmed(conv, "create_automation", on, turn("turn-2"))).toBe(true);
+    expect(isConfirmed(conv, "create_automation", on, turn("turn-3"))).toBe(false);
   });
 
   it("a third, unrelated automation is still not confirmed by either", () => {
-    recordPreview(conv, "create_automation", on, "turn-1");
-    recordPreview(conv, "create_automation", off, "turn-1");
+    previewed(conv, "create_automation", on, turn("turn-1"));
+    previewed(conv, "create_automation", off, turn("turn-1"));
     expect(
-      isConfirmed(conv, "create_automation", { ...on, alias: "Something else entirely" }, "turn-2")
+      isConfirmed(conv, "create_automation", { ...on, alias: "Something else entirely" }, turn("turn-2"))
     ).toBe(false);
   });
 
   it("clearConfirmation drops every pending preview for the conversation", () => {
-    recordPreview(conv, "create_automation", on, "turn-1");
-    recordPreview(conv, "create_automation", off, "turn-1");
+    previewed(conv, "create_automation", on, turn("turn-1"));
+    previewed(conv, "create_automation", off, turn("turn-1"));
     clearConfirmation(conv);
-    expect(isConfirmed(conv, "create_automation", on, "turn-2")).toBe(false);
-    expect(isConfirmed(conv, "create_automation", off, "turn-2")).toBe(false);
+    expect(isConfirmed(conv, "create_automation", on, turn("turn-2"))).toBe(false);
+    expect(isConfirmed(conv, "create_automation", off, turn("turn-2"))).toBe(false);
   });
 
   it("does not leak across conversations", () => {
-    recordPreview(conv, "create_automation", on, "turn-1");
-    expect(isConfirmed("other-conv", "create_automation", on, "turn-2")).toBe(false);
-    expect(isConfirmed(conv, "create_automation", on, "turn-2")).toBe(true);
+    previewed(conv, "create_automation", on, turn("turn-1"));
+    expect(isConfirmed("other-conv", "create_automation", on, turn("turn-2"))).toBe(false);
+    expect(isConfirmed(conv, "create_automation", on, turn("turn-2"))).toBe(true);
   });
 });
 
@@ -326,50 +498,50 @@ describe("identityOverride (content-identity gating for forget_memory)", () => {
   });
 
   it("confirms in a later turn when the same override was previewed", () => {
-    recordPreview(conv, "forget_memory", { query: "my name is jure" }, "turn-1", "user s name is jure");
+    previewed(conv, "forget_memory", { query: "my name is jure" }, turn("turn-1"), "user s name is jure");
     // Confirm call has a REWORDED query — only the override identity matters.
     expect(
-      isConfirmed(conv, "forget_memory", { query: "User's name is Jure" }, "turn-2", "user s name is jure")
+      isConfirmed(conv, "forget_memory", { query: "User's name is Jure" }, turn("turn-2"), "user s name is jure")
     ).toBe(true);
   });
 
   it("does NOT confirm with a different override identity", () => {
-    recordPreview(conv, "forget_memory", { query: "a" }, "turn-1", "user s name is jure");
-    expect(isConfirmed(conv, "forget_memory", { query: "a" }, "turn-2", "user prefers 21 c")).toBe(false);
+    previewed(conv, "forget_memory", { query: "a" }, turn("turn-1"), "user s name is jure");
+    expect(isConfirmed(conv, "forget_memory", { query: "a" }, turn("turn-2"), "user prefers 21 c")).toBe(false);
   });
 
   it("keeps two overridden previews in DISTINCT slots (the empty-identity collapse regression)", () => {
     // Without an override, unknown tools all key to identity "" — two pending
     // forgets would overwrite each other and re-preview forever (the create-side
     // infinite-loop bug). With overrides, both must be independently confirmable.
-    recordPreview(conv, "forget_memory", { query: "a" }, "turn-1", "fact one");
-    recordPreview(conv, "forget_memory", { query: "b" }, "turn-1", "fact two");
-    expect(isConfirmed(conv, "forget_memory", { query: "a" }, "turn-2", "fact one")).toBe(true);
-    expect(isConfirmed(conv, "forget_memory", { query: "b" }, "turn-2", "fact two")).toBe(true);
+    previewed(conv, "forget_memory", { query: "a" }, turn("turn-1"), "fact one");
+    previewed(conv, "forget_memory", { query: "b" }, turn("turn-1"), "fact two");
+    expect(isConfirmed(conv, "forget_memory", { query: "a" }, turn("turn-2"), "fact one")).toBe(true);
+    expect(isConfirmed(conv, "forget_memory", { query: "b" }, turn("turn-2"), "fact two")).toBe(true);
   });
 
   it("does not cross-confirm with automation slots in the same conversation", () => {
-    recordPreview(conv, "create_automation", { alias: "X", trigger: {}, action: {} }, "turn-1");
-    recordPreview(conv, "forget_memory", { query: "q" }, "turn-1", "fact one");
+    previewed(conv, "create_automation", { alias: "X", trigger: {}, action: {} }, turn("turn-1"));
+    previewed(conv, "forget_memory", { query: "q" }, turn("turn-1"), "fact one");
     // Confirming the forget consumes only the forget slot…
-    expect(isConfirmed(conv, "forget_memory", { query: "q" }, "turn-2", "fact one")).toBe(true);
+    expect(isConfirmed(conv, "forget_memory", { query: "q" }, turn("turn-2"), "fact one")).toBe(true);
     // …and the automation slot is still there and confirmable.
-    expect(isConfirmed(conv, "create_automation", { alias: "X" }, "turn-2")).toBe(true);
+    expect(isConfirmed(conv, "create_automation", { alias: "X" }, turn("turn-2"))).toBe(true);
   });
 
   it("same override in a DIFFERENT conversation does not confirm", () => {
-    recordPreview(conv, "forget_memory", { query: "q" }, "turn-1", "fact one");
-    expect(isConfirmed(other, "forget_memory", { query: "q" }, "turn-2", "fact one")).toBe(false);
+    previewed(conv, "forget_memory", { query: "q" }, turn("turn-1"), "fact one");
+    expect(isConfirmed(other, "forget_memory", { query: "q" }, turn("turn-2"), "fact one")).toBe(false);
   });
 
   it("does not confirm in the same turn the preview was recorded", () => {
-    recordPreview(conv, "forget_memory", { query: "q" }, "turn-1", "fact one");
-    expect(isConfirmed(conv, "forget_memory", { query: "q" }, "turn-1", "fact one")).toBe(false);
+    previewed(conv, "forget_memory", { query: "q" }, turn("turn-1"), "fact one");
+    expect(isConfirmed(conv, "forget_memory", { query: "q" }, turn("turn-1"), "fact one")).toBe(false);
   });
 
   it("omitting the override preserves existing behavior for automation tools", () => {
-    recordPreview(conv, "delete_automation", { entity_id: "automation.x" }, "turn-1");
-    expect(isConfirmed(conv, "delete_automation", { entity_id: "automation.x" }, "turn-2")).toBe(true);
+    previewed(conv, "delete_automation", { entity_id: "automation.x" }, turn("turn-1"));
+    expect(isConfirmed(conv, "delete_automation", { entity_id: "automation.x" }, turn("turn-2"))).toBe(true);
   });
 });
 
@@ -386,48 +558,48 @@ describe("alias drift between preview and confirmation (2026-09-04 live loop)", 
   beforeEach(() => clearConfirmation(conv));
 
   it("confirms a create whose alias was reworded but is clearly the same automation", () => {
-    recordPreview(conv, "create_automation", create("Close bedroom window for VOC test"), "t1");
+    previewed(conv, "create_automation", create("Close bedroom window for VOC test"), turn("t1"));
     expect(
-      isConfirmed(conv, "create_automation", create("Reminder to close bedroom window for VOC test"), "t2")
+      isConfirmed(conv, "create_automation", create("Reminder to close bedroom window for VOC test"), turn("t2"))
     ).toBe(true);
   });
 
   it("confirms across a second rewording too, and is still single-use", () => {
-    recordPreview(conv, "create_automation", create("Close bedroom window for VOC test"), "t1");
+    previewed(conv, "create_automation", create("Close bedroom window for VOC test"), turn("t1"));
     expect(
-      isConfirmed(conv, "create_automation", create("Close bedroom window for VOC spike test"), "t2")
+      isConfirmed(conv, "create_automation", create("Close bedroom window for VOC spike test"), turn("t2"))
     ).toBe(true);
     expect(
-      isConfirmed(conv, "create_automation", create("Close bedroom window for VOC spike test"), "t3")
+      isConfirmed(conv, "create_automation", create("Close bedroom window for VOC spike test"), turn("t3"))
     ).toBe(false);
   });
 
   it("does NOT confirm in the same turn even when the alias is close", () => {
-    recordPreview(conv, "create_automation", create("Close bedroom window for VOC test"), "t1");
+    previewed(conv, "create_automation", create("Close bedroom window for VOC test"), turn("t1"));
     expect(
-      isConfirmed(conv, "create_automation", create("Reminder to close bedroom window for VOC test"), "t1")
+      isConfirmed(conv, "create_automation", create("Reminder to close bedroom window for VOC test"), turn("t1"))
     ).toBe(false);
   });
 
   it("keeps an on/off pair apart: confirming one half does not consume the other", () => {
-    recordPreview(conv, "create_automation", create("Cooling on above 24"), "t1");
-    recordPreview(conv, "create_automation", create("Cooling off below 20"), "t1");
-    expect(isConfirmed(conv, "create_automation", create("Cooling on above 24"), "t2")).toBe(true);
+    previewed(conv, "create_automation", create("Cooling on above 24"), turn("t1"));
+    previewed(conv, "create_automation", create("Cooling off below 20"), turn("t1"));
+    expect(isConfirmed(conv, "create_automation", create("Cooling on above 24"), turn("t2"))).toBe(true);
     // The remaining slot is the OFF half; a reworded ON must not take it.
-    expect(isConfirmed(conv, "create_automation", create("Turn cooling on above 24"), "t2")).toBe(false);
-    expect(isConfirmed(conv, "create_automation", create("Cooling off below 20"), "t2")).toBe(true);
+    expect(isConfirmed(conv, "create_automation", create("Turn cooling on above 24"), turn("t2"))).toBe(false);
+    expect(isConfirmed(conv, "create_automation", create("Cooling off below 20"), turn("t2"))).toBe(true);
   });
 
   it("does NOT confirm an unrelated automation (the change-of-mind case that alias scoping exists for)", () => {
-    recordPreview(conv, "create_automation", create("Sunset porch light"), "t1");
-    expect(isConfirmed(conv, "create_automation", create("Heating off at 11pm"), "t2")).toBe(false);
+    previewed(conv, "create_automation", create("Sunset porch light"), turn("t1"));
+    expect(isConfirmed(conv, "create_automation", create("Heating off at 11pm"), turn("t2"))).toBe(false);
   });
 
   it("prefers an exact alias match over a fuzzy one", () => {
-    recordPreview(conv, "create_automation", create("Bedroom light on at sunset"), "t1");
-    recordPreview(conv, "create_automation", create("Bedroom light on at sunset for guests"), "t1");
-    expect(isConfirmed(conv, "create_automation", create("Bedroom light on at sunset for guests"), "t2")).toBe(true);
-    expect(isConfirmed(conv, "create_automation", create("Bedroom light on at sunset"), "t2")).toBe(true);
+    previewed(conv, "create_automation", create("Bedroom light on at sunset"), turn("t1"));
+    previewed(conv, "create_automation", create("Bedroom light on at sunset for guests"), turn("t1"));
+    expect(isConfirmed(conv, "create_automation", create("Bedroom light on at sunset for guests"), turn("t2"))).toBe(true);
+    expect(isConfirmed(conv, "create_automation", create("Bedroom light on at sunset"), turn("t2"))).toBe(true);
   });
 });
 
@@ -442,19 +614,23 @@ describe("a confirmed change that failed to apply keeps its confirmation", () =>
   beforeEach(() => clearConfirmation(conv));
 
   it("lets the corrected retry through in the SAME turn after a rearm", () => {
-    recordPreview(conv, "create_automation", create("Window reminder"), "t1");
-    expect(isConfirmed(conv, "create_automation", create("Window reminder"), "t2")).toBe(true);
+    previewed(conv, "create_automation", create("Window reminder"), turn("t1"));
+    expect(isConfirmed(conv, "create_automation", create("Window reminder"), turn("t2"))).toBe(true);
     // ...Home Assistant rejects the payload...
-    rearmConfirmation(conv, "create_automation", create("Window reminder"));
-    expect(isConfirmed(conv, "create_automation", create("Window reminder"), "t2")).toBe(true);
+    rearmConfirmation(conv, "create_automation", create("Window reminder"), 0);
+    expect(isConfirmed(conv, "create_automation", create("Window reminder"), turn("t2"))).toBe(true);
+    // Not for a message from before the yes.
+    rearmConfirmation(conv, "create_automation", create("Window reminder"), 5);
+    expect(isConfirmed(conv, "create_automation", create("Window reminder"), turn("t0", { arrived: 4 }))).toBe(false);
+    expect(isConfirmed(conv, "create_automation", create("Window reminder"), turn("t2", { arrived: 5 }))).toBe(true);
     // and it is consumed again by that success
-    expect(isConfirmed(conv, "create_automation", create("Window reminder"), "t3")).toBe(false);
+    expect(isConfirmed(conv, "create_automation", create("Window reminder"), turn("t3"))).toBe(false);
   });
 
   it("the rearmed slot also accepts a reworded alias", () => {
-    recordPreview(conv, "create_automation", create("Window reminder"), "t1");
-    expect(isConfirmed(conv, "create_automation", create("Window reminder"), "t2")).toBe(true);
-    rearmConfirmation(conv, "create_automation", create("Window reminder"));
-    expect(isConfirmed(conv, "create_automation", create("Bedroom window reminder"), "t2")).toBe(true);
+    previewed(conv, "create_automation", create("Window reminder"), turn("t1"));
+    expect(isConfirmed(conv, "create_automation", create("Window reminder"), turn("t2"))).toBe(true);
+    rearmConfirmation(conv, "create_automation", create("Window reminder"), 0);
+    expect(isConfirmed(conv, "create_automation", create("Bedroom window reminder"), turn("t2"))).toBe(true);
   });
 });

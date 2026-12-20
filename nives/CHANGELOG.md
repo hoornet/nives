@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.13.2
+
+- **Assist tells you what went wrong with your AI provider.** If the key is refused, for example, Nives now says so and suggests checking the API key, in the chat, by voice and in AI tasks.
+- **It's harder to delete a memory or change an automation by accident.** If you repeat the request that started a conversation, Nives normally asks again instead of going ahead. An empty message, or one that came in before its question, doesn't count as a yes either.
+- **The log leaves out what is written into text helpers**, such as `input_text.door_code`, whatever they are called. It also recognises more number helpers that hold a code, such as `input_number.alarm_pin`, and more ways of writing codes and passwords. If you have posted a log from an earlier version somewhere public, check it for codes.
+- Home Assistant will ask for one restart, as with every update. Server 0.22.2.
+
 ## 2.13.1
 
 - **When your AI provider returns an error, the add-on's log says why in a short line** with the reason and, where there is one, the status, also for speech and transcription, instead of the provider's whole answer.

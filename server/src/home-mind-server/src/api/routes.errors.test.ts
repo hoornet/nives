@@ -52,7 +52,8 @@ describe("a request the provider refuses", () => {
     chat.mockRejectedValue(refusal(400));
     const logged = captureConsole();
     const answer = await (await post(path)).text();
-    expect(answer).toContain("The AI provider returned an error (HTTP 400)");
+    const told = "The AI provider returned an error (HTTP 400). The server log has the details.";
+    expect(JSON.parse(answer.replace(/^event: error\ndata: /, ""))).toEqual({ error: told, userMessage: told });
     expect(logged()).toContain("HTTP 400 invalid_prompt: Not allowed");
     expect(answer + logged()).not.toMatch(/Fido|session=cookie/);
   });
