@@ -20,6 +20,9 @@ describe("describeToolInput", () => {
       JSON.stringify({ code: "4711" }),
       JSON.stringify([{ data: JSON.stringify({ pin: "4711" }) }]),
       '{"code": "4711"',
+      '- action: alarm_control_panel.alarm_disarm\n  data: {"code": "4711"}',
+      "- action: lock.unlock\n  data:\n    door_pin: 4711",
+      '```json\n{"code": "4711"}\n```',
       { user_code: "4711", usercode: 4711, variables: { door_pin: "4711", alarm_code: ["1", "4711"] } },
       { code: '{{ "4711" }}' },
     ]) {

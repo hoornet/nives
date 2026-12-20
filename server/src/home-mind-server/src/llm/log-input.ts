@@ -6,6 +6,8 @@
 
 /** `code`, `user_code`, `usercode`, `alarm_code`, `pin`, `door_pin`, `password`, but not `shopping`. */
 const SECRET_FIELD = /code(?!c)|passw|(^|[^a-z])pin([^a-z]|$)/i;
+/** The same names in text with a value behind them: YAML, JSON in a code fence, `code: 4711`. */
+const SECRET_IN_TEXT = /(code(?!c)\w*|passw\w*|\bpin|_pin)["'\\]*\s*[:=]/i;
 const HIDDEN = "(not logged)";
 
 export function describeToolInput(toolName: string, input: unknown): string {
@@ -20,7 +22,7 @@ function hideSecrets(key: string, value: unknown): unknown {
     const parsed: unknown = JSON.parse(value);
     return typeof parsed === "object" ? parsed : value;
   } catch {
-    return /^\s*[[{]/.test(value) ? HIDDEN : value;
+    return /^\s*[[{]/.test(value) || SECRET_IN_TEXT.test(value) ? HIDDEN : value;
   }
 }
 
