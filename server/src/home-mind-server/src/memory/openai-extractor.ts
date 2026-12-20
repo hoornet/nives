@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import type { ExtractedFact, Fact } from "./types.js";
 import type { IFactExtractor } from "../llm/interface.js";
+import { loggableError, SDK_LOG_LEVEL } from "../llm/provider-error.js";
 import { EXTRACTION_OUTPUT_CAP, EXTRACTION_PROMPT, VALID_CATEGORIES } from "./extraction-prompt.js";
 import { withTokenCap } from "../llm/token-cap.js";
 import { withReasoningEffort, type ReasoningEffort } from "../llm/reasoning-effort.js";
@@ -21,6 +22,7 @@ export class OpenAIFactExtractor implements IFactExtractor {
     reasoningEffort?: ReasoningEffort
   ) {
     this.client = new OpenAI({
+      logLevel: SDK_LOG_LEVEL,
       apiKey,
       baseURL: baseUrl,
       defaultHeaders: {
@@ -140,7 +142,7 @@ ${JSON.stringify(factsJson, null, 2)}`;
           replaces: Array.isArray(f.replaces) ? f.replaces.filter((id: unknown) => typeof id === "string") : [],
         }));
     } catch (error) {
-      console.error("Fact extraction failed:", error);
+      console.error("Fact extraction failed:", loggableError(error));
       return [];
     }
   }

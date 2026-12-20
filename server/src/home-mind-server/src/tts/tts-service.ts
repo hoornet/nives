@@ -9,6 +9,7 @@ import OpenAI from "openai";
 import type { Config } from "../config.js";
 import { spellNumbersForSpeech } from "./number-words.js";
 import { spellInitialismsForSpeech } from "./initialisms.js";
+import { SDK_LOG_LEVEL } from "../llm/provider-error.js";
 
 /**
  * Everything that changes between the reply the user reads and the text the voice is given.
@@ -50,6 +51,7 @@ export class OpenAITtsService implements ITtsService {
 
   constructor(apiKey: string, model: string, voice: string, baseUrl?: string, language?: string) {
     this.client = new OpenAI({
+      logLevel: SDK_LOG_LEVEL,
       apiKey,
       ...(baseUrl ? { baseURL: baseUrl } : {}),
     });

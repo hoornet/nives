@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.13.1
+
+- **When your AI provider returns an error, the add-on's log says why in a short line** with the reason and, where there is one, the status, also for speech and transcription, instead of the provider's whole answer.
+- When Nives operates a lock or an alarm, the log of that action leaves out the code, also when Home Assistant refuses it. If you have posted a log from 2.13.0 or an earlier version somewhere public, check it for codes.
+- Programs that use the Nives API get the kind of error and, where it helps, a hint such as "Check the API key".
+- Home Assistant will ask for one restart, as with every update. Server 0.22.1.
+
 ## 2.13.0
 
 - **Nives keeps its memories in a database of its own.** Your memories move over by themselves the first time this version starts, usually within seconds, and Nives goes on remembering everything it knew. Conversations, settings and automations stay as they are.

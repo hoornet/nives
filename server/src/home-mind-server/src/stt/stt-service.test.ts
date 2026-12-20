@@ -82,6 +82,16 @@ describe("OpenAISttService", () => {
     expect(sleeps).toEqual([]);
   });
 
+  it("logs why it was refused without the rest of the answer", async () => {
+    const body = { error: { message: "Incorrect API key provided: sk-proj-***WXYZ", prompt: "WXYZ" } };
+    const create = vi.fn().mockRejectedValue(OpenAI.APIError.generate(401, body, undefined, new Headers()));
+    const { stt, lines } = service(create);
+
+    await expect(stt.transcribe(wav(1), "audio/wav", "speech.wav")).rejects.toThrow();
+    expect(lines.at(-1)).toContain("HTTP 401: Incorrect API key provided: (key)");
+    expect(lines.join("\n")).not.toContain("WXYZ");
+  });
+
   it("says plainly when the transcript came back empty", async () => {
     const create = vi.fn().mockResolvedValue({ text: "" });
     const { stt, lines } = service(create);
