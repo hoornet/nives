@@ -198,15 +198,19 @@ Ready to accept requests at http://localhost:${config.port}
 
 // The memory page, behind Home Assistant's ingress. A failure here leaves chat running.
 if (config.pagePort !== undefined) {
-  const page = createPageApp({
-    memory,
-    trusted: supervisorCheck(() => supervisorVersion(config.haToken)),
-    startFresh: () => memoryMove.startFresh(),
-  });
-  page.listen(config.pagePort, (error?: Error) => {
-    if (error) console.error(`[page] Could not listen on port ${config.pagePort}: ${error.message}`);
-    else console.log(`  Memory page: port ${config.pagePort}`);
-  });
+  try {
+    const page = createPageApp({
+      memory,
+      trusted: supervisorCheck(() => supervisorVersion(config.haToken)),
+      startFresh: () => memoryMove.startFresh(),
+    });
+    page.listen(config.pagePort, (error?: Error) => {
+      if (error) console.error(`[page] Could not listen on port ${config.pagePort}: ${error.message}`);
+      else console.log(`  Memory page: port ${config.pagePort}`);
+    });
+  } catch (err) {
+    console.error(`[page] The memory page could not start: ${err instanceof Error ? err.message : String(err)}`);
+  }
 }
 
 // Start periodic memory cleanup
