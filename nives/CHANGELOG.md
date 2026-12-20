@@ -2,8 +2,8 @@
 
 ## 2.13.1
 
-- **When your AI provider returns an error, the add-on's log says why in a short line** with the status and the reason, also for speech and transcription, instead of the provider's whole answer.
-- The code sent along when Nives operates a lock or an alarm is left out of the log, also when Home Assistant refuses it. If you have posted a log from a version before 2.13.0 somewhere public, check it for codes.
+- **When your AI provider returns an error, the add-on's log says why in a short line** with the reason and, where there is one, the status, also for speech and transcription, instead of the provider's whole answer.
+- When Nives operates a lock or an alarm, the log of that action leaves out the code, also when Home Assistant refuses it. If you have posted a log from 2.13.0 or an earlier version somewhere public, check it for codes.
 - Programs that use the Nives API get the kind of error and, where it helps, a hint such as "Check the API key".
 - Home Assistant will ask for one restart, as with every update. Server 0.22.1.
 
