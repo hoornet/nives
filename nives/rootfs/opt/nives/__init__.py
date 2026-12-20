@@ -23,6 +23,7 @@ from homeassistant.loader import async_get_integration
 
 from .const import (
     API_HEALTH_ENDPOINT,
+    API_HOUSEHOLD_ENDPOINT,
     API_MEMORY_ENDPOINT,
     CONF_API_TOKEN,
     CONF_API_URL,
@@ -305,6 +306,47 @@ async def _async_merge_memory(hass: HomeAssistant, entry: NivesConfigEntry) -> N
     )
 
 
+async def _async_report_household(hass: HomeAssistant, entry: NivesConfigEntry) -> None:
+    """Tell the server which memory is the whole household's.
+
+    The memory page in the sidebar shows that one to everyone, and with shared
+    memory off also each person's own. Only this integration knows which id it
+    sends for whom, so it says so on every setup, retrying while the add-on
+    starts. Never fails setup.
+    """
+    data = entry.runtime_data
+    url = f"{data.api_url}{API_HOUSEHOLD_ENDPOINT}"
+    headers = {"Authorization": f"Bearer {data.api_token}"} if data.api_token else {}
+    body = {"userId": data.user_id, "sharedMemory": data.shared_memory}
+    session = async_get_clientsession(hass)
+    for attempt in range(1, MERGE_ATTEMPTS + 1):
+        try:
+            async with session.put(
+                url, json=body, headers=headers, timeout=aiohttp.ClientTimeout(total=30)
+            ) as response:
+                if response.status == 404:
+                    # A server from before the memory page; nothing to tell it.
+                    return
+                if response.status != 200:
+                    _LOGGER.warning(
+                        "Could not tell the Nives server which memory is the household's: "
+                        "it answered HTTP %s",
+                        response.status,
+                    )
+                return
+        except (aiohttp.ClientError, TimeoutError) as err:
+            _LOGGER.debug(
+                "Household memory report %s/%s could not reach the Nives server: %s",
+                attempt, MERGE_ATTEMPTS, err,
+            )
+            if attempt < MERGE_ATTEMPTS:
+                await asyncio.sleep(MERGE_RETRY_DELAY)
+    _LOGGER.warning(
+        "Could not reach the Nives server to say which memory is the household's. "
+        "The memory page stays empty until Home Assistant loads Nives again."
+    )
+
+
 def _base_language(language: str) -> str | None:
     """Reduce a language tag like "sl-SI" to the bare code Assist matches."""
     code = str(language).replace("_", "-").split("-", 1)[0].strip().lower()
@@ -353,6 +395,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: NivesConfigEntry) -> boo
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     await _async_setup_update_watch(hass, entry)
     await _async_setup_capability_watch(hass, entry)
+    entry.async_create_background_task(
+        hass, _async_report_household(hass, entry), "nives_household_report"
+    )
     if entry.runtime_data.shared_memory:
         entry.async_create_background_task(
             hass, _async_merge_memory(hass, entry), "nives_memory_merge"

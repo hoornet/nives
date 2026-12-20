@@ -1,0 +1,241 @@
+/**
+ * The memory page in Home Assistant's sidebar: what Nives remembers, to read,
+ * correct and delete.
+ *
+ * A separate Express app on a port of its own (`PAGE_PORT`), opened only by the
+ * add-on. It answers the Supervisor's address and nothing else, has none of the
+ * API's routes, and decides whose memory a request may touch from the signed-in
+ * user alone: never from the address or the body.
+ *
+ * The page runs on Home Assistant's own origin, and fact text was learned from
+ * chat, so the page puts it on screen only as text (`textContent`) and the
+ * content security policy allows no inline script. Requests that change
+ * something must carry a JSON body and the `X-Nives-Page` header, which a page
+ * on another site can't send without the browser asking this server first.
+ */
+
+import express, { type Express, type NextFunction, type Request, type Response } from "express";
+import { readFileSync } from "node:fs";
+import { z } from "zod";
+import { mountJsonBody } from "../api/json-body.js";
+import type { SqliteMemoryStore } from "../memory/sqlite-store.js";
+import type { Fact } from "../memory/types.js";
+import { fromSupervisor, viewerOf, type Viewer } from "./identity.js";
+
+/** The longest fact the page accepts; learned ones are a sentence. */
+export const MAX_FACT_LENGTH = 500;
+
+const ASSETS = new URL("./assets/", import.meta.url);
+
+const CSP = [
+  "default-src 'none'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "connect-src 'self'",
+  "img-src 'self'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'self'",
+].join("; ");
+
+export interface PageOptions {
+  memory: SqliteMemoryStore;
+  /** Whether the Supervisor's user headers can be trusted now. */
+  trusted: () => Promise<boolean>;
+  /** Give up on memories that could not be moved; see moveShodhMemories. */
+  startFresh: () => Promise<boolean>;
+  /** Tests only: accept requests from anywhere. */
+  anyAddress?: boolean;
+}
+
+type Which = "household" | "mine";
+
+interface PageRequest extends Request {
+  viewer?: Viewer;
+}
+
+const ContentSchema = z.object({ content: z.string().trim().min(1).max(MAX_FACT_LENGTH) });
+
+export function createPageApp({ memory, trusted, startFresh, anyAddress = false }: PageOptions): Express {
+  const app = express();
+  app.disable("x-powered-by");
+  // Read at start, so a missing file fails here rather than on the first visit.
+  const assets: Record<string, { type: string; body: Buffer }> = {
+    "/": { type: "text/html; charset=utf-8", body: readFileSync(new URL("index.html", ASSETS)) },
+    "/app.js": { type: "text/javascript; charset=utf-8", body: readFileSync(new URL("app.js", ASSETS)) },
+    "/style.css": { type: "text/css; charset=utf-8", body: readFileSync(new URL("style.css", ASSETS)) },
+  };
+
+  app.use((req, res, next) => {
+    if (!anyAddress && !fromSupervisor(req.socket.remoteAddress)) {
+      res.status(403).end();
+      return;
+    }
+    res.set({
+      "Content-Security-Policy": CSP,
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+      "Cache-Control": "no-store",
+    });
+    next();
+  });
+
+  app.use((req, res, next) => {
+    const start = Date.now();
+    res.on("finish", () => {
+      // Paths hold fact ids at most, never text.
+      console.log(`[page] ${req.method} ${req.path} ${res.statusCode} ${Date.now() - start}ms`);
+    });
+    next();
+  });
+
+  app.get(Object.keys(assets), (req, res) => {
+    const asset = assets[req.path];
+    res.type(asset.type).send(asset.body);
+  });
+
+  // Who is asking, for everything under /api.
+  app.use("/api", async (req: PageRequest, res, next) => {
+    try {
+      req.viewer = viewerOf(req.headers, await trusted());
+    } catch {
+      req.viewer = { admin: false };
+    }
+    if (req.method !== "GET" && req.get("x-nives-page") !== "1") {
+      res.status(403).json({ error: "forbidden" });
+      return;
+    }
+    next();
+  });
+  mountJsonBody(app, "8kb");
+
+  /** The owner a request may touch, or null. Only ever from the viewer. */
+  const ownerOf = (req: PageRequest, which: string): string | null => {
+    const household = memory.household();
+    if (!household) return null;
+    if (which === "household") return household.userId;
+    if (which === "mine") {
+      const userId = req.viewer?.userId;
+      if (!userId || household.sharedMemory || userId === household.userId) return null;
+      return userId;
+    }
+    return null;
+  };
+
+  const shown = (fact: Fact) => ({ id: fact.id, content: fact.content, category: fact.category });
+
+  app.get("/api/state", async (req: PageRequest, res) => {
+    const viewer = req.viewer!;
+    const base = {
+      viewer: { name: viewer.name ?? null, admin: viewer.admin },
+      household: memory.household() !== null,
+    };
+    if (memory.importPending) {
+      res.json({ ...base, waiting: true, memories: [] });
+      return;
+    }
+    const memories = [];
+    for (const which of ["household", "mine"] as Which[]) {
+      const owner = ownerOf(req, which);
+      if (owner === null) continue;
+      const facts = await memory.getFacts(owner);
+      const replaced = await memory.getReplaced(owner);
+      if (which === "mine" && facts.length === 0 && replaced.length === 0) continue;
+      memories.push({
+        which,
+        facts: facts.map(shown),
+        replaced: replaced.map((r) => ({
+          id: r.id,
+          content: r.content,
+          category: r.category,
+          replacedAt: r.replacedAt.toISOString(),
+          replacedBy: r.replacedBy ?? null,
+        })),
+      });
+    }
+    res.json({ ...base, waiting: false, memories });
+  });
+
+  /** Runs a change on the owner `:which` names, answering 404 when there is none. */
+  const change =
+    (run: (owner: string, req: PageRequest, res: Response) => Promise<void>) =>
+    async (req: PageRequest, res: Response, next: NextFunction) => {
+      try {
+        if (memory.importPending) {
+          res.status(409).json({ error: "waiting" });
+          return;
+        }
+        const owner = ownerOf(req, req.params.which as string);
+        if (owner === null) {
+          res.status(404).json({ error: "not found" });
+          return;
+        }
+        await run(owner, req, res);
+      } catch (err) {
+        next(err);
+      }
+    };
+
+  app.put(
+    "/api/memories/:which/facts/:id",
+    change(async (owner, req, res) => {
+      const parsed = ContentSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: "invalid" });
+        return;
+      }
+      const id = await memory.correctFact(owner, req.params.id as string, parsed.data.content);
+      if (id === null) res.status(404).json({ error: "not found" });
+      else res.json({ id });
+    })
+  );
+
+  app.delete(
+    "/api/memories/:which/facts/:id",
+    change(async (owner, req, res) => {
+      const deleted = await memory.deleteFact(owner, req.params.id as string);
+      res.status(deleted ? 200 : 404).json(deleted ? { deleted: true } : { error: "not found" });
+    })
+  );
+
+  app.post(
+    "/api/memories/:which/replaced/:id/restore",
+    change(async (owner, req, res) => {
+      const restored = await memory.restoreFact(owner, req.params.id as string);
+      res.status(restored ? 200 : 409).json(restored ? { restored: true } : { error: "not restored" });
+    })
+  );
+
+  app.delete(
+    "/api/memories/:which/replaced/:id",
+    change(async (owner, req, res) => {
+      const deleted = await memory.deleteReplacedFact(owner, req.params.id as string);
+      res.status(deleted ? 200 : 404).json(deleted ? { deleted: true } : { error: "not found" });
+    })
+  );
+
+  app.post("/api/start-fresh", async (req: PageRequest, res, next) => {
+    try {
+      if (!req.viewer!.admin) {
+        res.status(403).json({ error: "admins only" });
+        return;
+      }
+      res.status((await startFresh()) ? 200 : 409).json({});
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.use((_req, res) => {
+    res.status(404).end();
+  });
+
+  // Says what failed, never with what: an error can quote a fact.
+  app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) return next(err);
+    console.error(`[page] Request failed: ${err instanceof Error ? err.name : "unknown error"}`);
+    res.status(500).json({ error: "failed" });
+  });
+
+  return app;
+}

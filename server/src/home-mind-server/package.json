@@ -1,11 +1,11 @@
 {
   "name": "@home-mind/server",
-  "version": "0.22.4",
+  "version": "0.23.0",
   "description": "Home Mind API server - AI assistant with cognitive memory for Home Assistant",
   "type": "module",
   "main": "dist/index.js",
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && node -e \"require('node:fs').cpSync('src/page/assets', 'dist/page/assets', { recursive: true })\"",
     "dev": "tsx watch src/index.ts",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",

@@ -4,6 +4,9 @@ const ConfigSchema = z
   .object({
     // Server
     port: z.coerce.number().default(3100),
+    // The memory page in Home Assistant's sidebar (page/app.ts). Only the add-on
+    // sets it: the page trusts the Supervisor to say who is signed in.
+    pagePort: z.coerce.number().int().min(1).max(65535).optional(),
     logLevel: z.enum(["debug", "info", "warn", "error"]).default("info"),
 
     // LLM
@@ -134,6 +137,7 @@ export function loadConfig(): Config {
 
   const result = ConfigSchema.safeParse({
     port: process.env.PORT,
+    pagePort: emptyToUndefined(process.env.PAGE_PORT),
     logLevel: emptyToUndefined(process.env.LOG_LEVEL),
     llmProvider: emptyToUndefined(process.env.LLM_PROVIDER),
     llmModel: emptyToUndefined(process.env.LLM_MODEL),

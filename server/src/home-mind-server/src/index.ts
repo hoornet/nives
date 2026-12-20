@@ -21,6 +21,8 @@ import { fetchExposedEntities } from "./ha/exposed-entities.js";
 import { AssistExposure } from "./ha/exposure.js";
 import { createChatEngine, createFactExtractor } from "./llm/factory.js";
 import { createRouter } from "./api/routes.js";
+import { createPageApp } from "./page/app.js";
+import { supervisorCheck, supervisorVersion } from "./page/identity.js";
 import { createSttService } from "./stt/stt-service.js";
 import { createTtsService } from "./tts/tts-service.js";
 import { MemoryCleanupJob } from "./jobs/memory-cleanup.js";
@@ -55,7 +57,7 @@ console.log(`  Home Assistant: ${config.haUrl}`);
 
 // Before anything can be asked: an empty memory that learns would be wrong
 // once the earlier memories arrive.
-const cancelMemoryMove = await moveShodhMemories(memory, ha, config);
+const memoryMove = await moveShodhMemories(memory, ha, config);
 
 console.log(
   `  Tools: ${
@@ -194,6 +196,19 @@ Ready to accept requests at http://localhost:${config.port}
 `);
 });
 
+// The memory page, behind Home Assistant's ingress. A failure here leaves chat running.
+if (config.pagePort !== undefined) {
+  const page = createPageApp({
+    memory,
+    trusted: supervisorCheck(() => supervisorVersion(config.haToken)),
+    startFresh: () => memoryMove.startFresh(),
+  });
+  page.listen(config.pagePort, (error?: Error) => {
+    if (error) console.error(`[page] Could not listen on port ${config.pagePort}: ${error.message}`);
+    else console.log(`  Memory page: port ${config.pagePort}`);
+  });
+}
+
 // Start periodic memory cleanup
 const cleanupJob = new MemoryCleanupJob(memory, conversations, config.memoryCleanupIntervalHours, async () => {
   if (config.shodhStorage) await removeOldShodhData(memory, config.shodhStorage);
@@ -218,7 +233,7 @@ const cancelExposureNotice = config.toolsFromExposed
 process.on("SIGTERM", () => {
   console.log("Shutting down...");
   cleanupJob.stop();
-  cancelMemoryMove();
+  memoryMove.stop();
   cancelClearNotices();
   cancelExposureNotice();
   conversations.close();
@@ -229,7 +244,7 @@ process.on("SIGTERM", () => {
 process.on("SIGINT", () => {
   console.log("Shutting down...");
   cleanupJob.stop();
-  cancelMemoryMove();
+  memoryMove.stop();
   cancelClearNotices();
   cancelExposureNotice();
   conversations.close();

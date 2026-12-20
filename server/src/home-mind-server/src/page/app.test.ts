@@ -1,0 +1,312 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import express from "express";
+import { SqliteMemoryStore } from "../memory/sqlite-store.js";
+import { createRouter } from "../api/routes.js";
+import type { IChatEngine } from "../llm/interface.js";
+import { createPageApp, type PageOptions } from "./app.js";
+import { atLeast, fromSupervisor, supervisorCheck, viewerOf } from "./identity.js";
+
+const ANA = { "x-remote-user-id": "ana-id", "x-remote-user-display-name": "Ana", "x-remote-user-groups": "system-users" };
+const BOSS = { "x-remote-user-id": "boss-id", "x-remote-user-name": "boss", "x-remote-user-groups": "system-admin,system-users" };
+const PAGE = { "X-Nives-Page": "1" };
+const JSON_PAGE = { ...PAGE, "Content-Type": "application/json" };
+
+describe("the memory page", () => {
+  let dir: string;
+  let memory: SqliteMemoryStore;
+  let server: Server;
+  let url: string;
+  const startFresh = vi.fn<() => Promise<boolean>>();
+
+  const serve = async (options: Partial<PageOptions> = {}) => {
+    server?.close();
+    const app = createPageApp({ memory, trusted: async () => true, startFresh, anyAddress: true, ...options });
+    server = app.listen(0, "127.0.0.1");
+    await new Promise((resolve) => server.once("listening", resolve));
+    url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the page's own JSON, checked by the tests
+  const state = async (headers: Record<string, string> = ANA): Promise<any> =>
+    (await fetch(`${url}/api/state`, { headers })).json();
+  const learn = async (userId: string, content: string, replaces?: string[]) =>
+    (await memory.addFacts(userId, [{ content, category: "preference", replaces }]))[0];
+
+  beforeEach(async () => {
+    dir = mkdtempSync(path.join(tmpdir(), "memory-page-"));
+    memory = new SqliteMemoryStore(path.join(dir, "memory.db"));
+    startFresh.mockReset().mockResolvedValue(true);
+    await serve();
+  });
+  afterEach(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    memory.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("answers only the Supervisor", async () => {
+    await serve({ anyAddress: false });
+    expect((await fetch(`${url}/`)).status).toBe(403);
+    expect((await fetch(`${url}/api/state`, { headers: ANA })).status).toBe(403);
+  });
+
+  it("serves the page with a strict content policy", async () => {
+    const response = await fetch(`${url}/`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-security-policy")).toContain("script-src 'self'");
+    expect(response.headers.get("content-security-policy")).not.toContain("unsafe-inline");
+    expect(await response.text()).toContain('src="app.js"');
+    expect((await fetch(`${url}/app.js`)).headers.get("content-type")).toContain("javascript");
+    expect((await fetch(`${url}/api/memory/default`)).status).toBe(404);
+  });
+
+  it("waits for the integration to say which memory is the household's", async () => {
+    await learn("default", "Ana likes tea");
+    expect(await state()).toMatchObject({ household: false, memories: [] });
+  });
+
+  it("learns the household memory from the integration's own API", async () => {
+    const api = express();
+    api.use(express.json());
+    api.use("/api", createRouter({} as IChatEngine, memory));
+    const apiServer = api.listen(0, "127.0.0.1");
+    await new Promise((resolve) => apiServer.once("listening", resolve));
+    const apiUrl = `http://127.0.0.1:${(apiServer.address() as AddressInfo).port}/api/household`;
+    const put = (body: unknown) =>
+      fetch(apiUrl, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    expect((await put({ userId: "", sharedMemory: true })).status).toBe(400);
+    expect((await put({ userId: "home", sharedMemory: true })).status).toBe(200);
+    await new Promise((resolve) => apiServer.close(resolve));
+    expect(memory.household()).toEqual({ userId: "home", sharedMemory: true });
+  });
+
+  describe("with shared memory", () => {
+    beforeEach(() => memory.setHousehold({ userId: "default", sharedMemory: true }));
+
+    it("shows everyone the household memory, and nobody anyone else's", async () => {
+      await learn("default", "The dog is called Rex");
+      await learn("ana-id", "Ana's own note");
+      await learn("someone-else", "Not for Ana");
+      const shown = await state();
+      expect(shown.memories).toEqual([
+        { which: "household", facts: [expect.objectContaining({ content: "The dog is called Rex" })], replaced: [] },
+      ]);
+      expect(JSON.stringify(shown)).not.toContain("Not for Ana");
+      expect(JSON.stringify(shown)).not.toContain("Ana's own note");
+      expect(shown.viewer).toEqual({ name: "Ana", admin: false });
+    });
+
+    it("corrects, forgets, puts back and deletes household facts", async () => {
+      const rex = await learn("default", "The dog is called Rex");
+      const put = await fetch(`${url}/api/memories/household/facts/${rex}`, {
+        method: "PUT",
+        headers: { ...JSON_PAGE, ...ANA },
+        body: JSON.stringify({ content: "  The dog is called Max " }),
+      });
+      expect(put.status).toBe(200);
+      let [household] = (await state()).memories;
+      expect(household.facts.map((f: { content: string }) => f.content)).toEqual(["The dog is called Max"]);
+      expect(household.replaced).toEqual([expect.objectContaining({ id: rex, replacedBy: "The dog is called Max" })]);
+
+      const restore = await fetch(`${url}/api/memories/household/replaced/${rex}/restore`, {
+        method: "POST",
+        headers: { ...PAGE, ...ANA },
+      });
+      expect(restore.status).toBe(200);
+      [household] = (await state()).memories;
+      expect(household.facts.map((f: { content: string }) => f.content)).toEqual(["The dog is called Rex"]);
+      const max = household.replaced[0].id;
+
+      expect(
+        (await fetch(`${url}/api/memories/household/replaced/${max}`, { method: "DELETE", headers: { ...PAGE, ...ANA } }))
+          .status
+      ).toBe(200);
+      expect(
+        (await fetch(`${url}/api/memories/household/facts/${rex}`, { method: "DELETE", headers: { ...PAGE, ...ANA } }))
+          .status
+      ).toBe(200);
+      expect((await state()).memories[0]).toEqual({ which: "household", facts: [], replaced: [] });
+      expect(
+        (await fetch(`${url}/api/memories/household/facts/${rex}`, { method: "DELETE", headers: { ...PAGE, ...ANA } }))
+          .status
+      ).toBe(404);
+    });
+
+    it("refuses changes without its own header, and bodies that aren't plain text facts", async () => {
+      const id = await learn("default", "The dog is called Rex");
+      expect((await fetch(`${url}/api/memories/household/facts/${id}`, { method: "DELETE", headers: ANA })).status).toBe(403);
+      const tooLong = await fetch(`${url}/api/memories/household/facts/${id}`, {
+        method: "PUT",
+        headers: { ...JSON_PAGE, ...ANA },
+        body: JSON.stringify({ content: "x".repeat(501) }),
+      });
+      expect(tooLong.status).toBe(400);
+      const form = await fetch(`${url}/api/memories/household/facts/${id}`, {
+        method: "PUT",
+        headers: { ...PAGE, ...ANA, "Content-Type": "application/x-www-form-urlencoded" },
+        body: "content=hacked",
+      });
+      expect(form.status).toBe(400);
+      expect((await memory.getFacts("default")).map((f) => f.content)).toEqual(["The dog is called Rex"]);
+    });
+
+    it("has no personal memory to show or change while memory is shared", async () => {
+      const own = await learn("ana-id", "Ana's own note");
+      const response = await fetch(`${url}/api/memories/mine/facts/${own}`, {
+        method: "DELETE",
+        headers: { ...PAGE, ...ANA },
+      });
+      expect(response.status).toBe(404);
+      expect(await memory.getFacts("ana-id")).toHaveLength(1);
+    });
+
+    it("can't reach another memory's fact through the household's", async () => {
+      const other = await learn("someone-else", "Not for Ana");
+      const response = await fetch(`${url}/api/memories/household/facts/${other}`, {
+        method: "DELETE",
+        headers: { ...PAGE, ...ANA },
+      });
+      expect(response.status).toBe(404);
+      expect(await memory.getFacts("someone-else")).toHaveLength(1);
+    });
+  });
+
+  describe("with a memory per person", () => {
+    beforeEach(() => memory.setHousehold({ userId: "default", sharedMemory: false }));
+
+    it("shows each person their own memory beside the household's", async () => {
+      await learn("default", "The dog is called Rex");
+      await learn("ana-id", "Ana's own note");
+      await learn("boss-id", "The boss's own note");
+      const forAna = await state(ANA);
+      expect(forAna.memories.map((m: { which: string }) => m.which)).toEqual(["household", "mine"]);
+      expect(JSON.stringify(forAna)).toContain("Ana's own note");
+      expect(JSON.stringify(forAna)).not.toContain("The boss's own note");
+      expect(JSON.stringify(await state(BOSS))).not.toContain("Ana's own note");
+    });
+
+    it("lets nobody change another person's facts", async () => {
+      const own = await learn("ana-id", "Ana's own note");
+      const byBoss = await fetch(`${url}/api/memories/mine/facts/${own}`, {
+        method: "DELETE",
+        headers: { ...PAGE, ...BOSS },
+      });
+      expect(byBoss.status).toBe(404);
+      const byAna = await fetch(`${url}/api/memories/mine/facts/${own}`, { method: "DELETE", headers: { ...PAGE, ...ANA } });
+      expect(byAna.status).toBe(200);
+    });
+
+    it("shows only the household memory when nobody is named or the Supervisor can't be trusted", async () => {
+      await learn("ana-id", "Ana's own note");
+      expect((await state({})).memories.map((m: { which: string }) => m.which)).toEqual(["household"]);
+      await serve({ trusted: async () => false });
+      const shown = await state(ANA);
+      expect(shown.memories.map((m: { which: string }) => m.which)).toEqual(["household"]);
+      expect(shown.viewer).toEqual({ name: null, admin: false });
+    });
+  });
+
+  describe("while the earlier memories wait to be moved", () => {
+    beforeEach(() => {
+      memory.setHousehold({ userId: "default", sharedMemory: true });
+      memory.importPending = true;
+    });
+
+    it("says so instead of failing", async () => {
+      expect(await state()).toMatchObject({ waiting: true, memories: [] });
+      const response = await fetch(`${url}/api/memories/household/facts/x`, {
+        method: "DELETE",
+        headers: { ...PAGE, ...ANA },
+      });
+      expect(response.status).toBe(409);
+    });
+
+    it("lets only an administrator start fresh", async () => {
+      const byAna = await fetch(`${url}/api/start-fresh`, { method: "POST", headers: { ...PAGE, ...ANA } });
+      expect(byAna.status).toBe(403);
+      expect(startFresh).not.toHaveBeenCalled();
+      const byBoss = await fetch(`${url}/api/start-fresh`, { method: "POST", headers: { ...PAGE, ...BOSS } });
+      expect(byBoss.status).toBe(200);
+      expect(startFresh).toHaveBeenCalledOnce();
+    });
+
+    it("lets nobody start fresh when the Supervisor can't be trusted", async () => {
+      await serve({ trusted: async () => false });
+      const response = await fetch(`${url}/api/start-fresh`, { method: "POST", headers: { ...PAGE, ...BOSS } });
+      expect(response.status).toBe(403);
+    });
+  });
+
+  it("never logs fact text when something fails", async () => {
+    memory.setHousehold({ userId: "default", sharedMemory: true });
+    const id = await learn("default", "The dog is called Rex");
+    vi.spyOn(memory, "correctFact").mockRejectedValue(new Error("constraint failed: The dog is called Max"));
+    const logged: string[] = [];
+    const spies = (["log", "warn", "error"] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation((...args) => void logged.push(args.join(" ")))
+    );
+    const response = await fetch(`${url}/api/memories/household/facts/${id}`, {
+      method: "PUT",
+      headers: { ...JSON_PAGE, ...ANA },
+      body: JSON.stringify({ content: "The dog is called Max" }),
+    });
+    spies.forEach((spy) => spy.mockRestore());
+    expect(response.status).toBe(500);
+    expect(await response.text()).not.toContain("Max");
+    expect(logged.join("\n")).not.toMatch(/Rex|Max/);
+  });
+});
+
+describe("who opened the page", () => {
+  it("knows the Supervisor's address, also as IPv6", () => {
+    expect(fromSupervisor("172.30.32.2")).toBe(true);
+    expect(fromSupervisor("::ffff:172.30.32.2")).toBe(true);
+    expect(fromSupervisor("172.30.32.1")).toBe(false);
+    expect(fromSupervisor("172.30.32.22")).toBe(false);
+    expect(fromSupervisor(undefined)).toBe(false);
+  });
+
+  it("reads the user and whether they are an administrator", () => {
+    expect(viewerOf(BOSS, true)).toEqual({ userId: "boss-id", name: "boss", admin: true });
+    expect(viewerOf(ANA, true)).toEqual({ userId: "ana-id", name: "Ana", admin: false });
+    expect(viewerOf({ "x-remote-user-groups": "system-admin" }, true)).toEqual({ admin: false });
+    expect(viewerOf(BOSS, false)).toEqual({ admin: false });
+    expect(viewerOf({ ...BOSS, "x-remote-user-groups": "system-adminx" }, true).admin).toBe(false);
+  });
+
+  it("compares Supervisor versions", () => {
+    expect(atLeast("2026.10.4", "2026.10.4")).toBe(true);
+    expect(atLeast("2026.12.4", "2026.10.4")).toBe(true);
+    expect(atLeast("2027.1.0", "2026.10.4")).toBe(true);
+    expect(atLeast("2026.10.3", "2026.10.4")).toBe(false);
+    expect(atLeast("2026.9.10", "2026.10.4")).toBe(false);
+    expect(atLeast("dev", "2026.10.4")).toBe(false);
+  });
+
+  it("asks the Supervisor again later while it is too old, and stops once it isn't", async () => {
+    vi.useFakeTimers({ now: 0 });
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const version = vi.fn<() => Promise<string | null>>().mockResolvedValue("2026.10.3");
+    const trusted = supervisorCheck(version);
+    expect(await trusted()).toBe(false);
+    expect(await trusted()).toBe(false);
+    expect(version).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(11 * 60 * 1000);
+    version.mockResolvedValue("2026.12.4");
+    expect(await trusted()).toBe(true);
+    vi.setSystemTime(60 * 60 * 1000);
+    expect(await trusted()).toBe(true);
+    expect(version).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("does not trust a Supervisor it can't ask", async () => {
+    const trusted = supervisorCheck(() => Promise.reject(new Error("down")));
+    expect(await trusted()).toBe(false);
+  });
+});

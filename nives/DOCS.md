@@ -269,6 +269,14 @@ or ask it to forget something.
   recognises them by how they are said, so if one ever slips through, or you
   told an earlier version one, ask Nives what it remembers and have it forget it.
 
+**The Nives page.** Nives has a page in Home Assistant's sidebar that everyone in
+the house can open. It lists what Nives remembers for the household, and anyone
+can correct a memory there or forget it. Memories replaced in the last 30 days
+are listed underneath, where you can put one back or delete it right away. With
+**Shared memory** off, each person also sees the memories Nives keeps only for
+them, and nobody else's. The add-on puts the page in the sidebar once; if you
+don't see it, open the add-on and turn on **Show in sidebar**.
+
 **Upgrading from 2.12 or earlier.** Nives moves your memories to its new
 database the first time the new version starts, usually within seconds. The old
 data stays in the add-on's folder for 30 days and is then deleted, so until then

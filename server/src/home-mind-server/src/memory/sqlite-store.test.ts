@@ -296,6 +296,113 @@ describe("SqliteMemoryStore", () => {
     });
   });
 
+  describe("for the memory page", () => {
+    it("corrects a fact and keeps the old wording hidden", async () => {
+      const id = await learn("default", "The dog is called Rex");
+      const newId = await store.correctFact("default", id!, "The dog is called Max");
+      expect(newId).not.toBe(id);
+      expect(await contents("default")).toEqual(["The dog is called Max"]);
+      expect(await store.getReplaced("default")).toEqual([
+        {
+          id,
+          content: "The dog is called Rex",
+          category: "preference",
+          replacedAt: expect.any(Date),
+          replacedBy: "The dog is called Max",
+        },
+      ]);
+      expect(store.goneSince("default", 0)).toEqual(["The dog is called Rex"]);
+    });
+
+    it("changes the text in place when only case or spacing changed", async () => {
+      const id = await learn("default", "the dog is called rex");
+      expect(await store.correctFact("default", id!, "The dog is called Rex.")).toBe(id);
+      expect(await contents("default")).toEqual(["The dog is called Rex."]);
+      expect(await store.getReplaced("default")).toEqual([]);
+    });
+
+    it("folds a correction into a fact that already says it", async () => {
+      const rex = await learn("default", "The dog is called Rex");
+      const max = await learn("default", "The dog is called Max");
+      expect(await store.correctFact("default", rex!, "the dog is called max")).toBe(max);
+      expect(await contents("default")).toEqual(["The dog is called Max"]);
+    });
+
+    it("only touches the facts of the user it is asked for", async () => {
+      const id = await learn("ana", "Ana likes tea");
+      expect(await store.correctFact("default", id!, "Ana likes coffee")).toBeNull();
+      await store.correctFact("ana", id!, "Ana likes coffee");
+      const [old] = await store.getReplaced("ana");
+      expect(await store.restoreFact("default", old.id)).toBe(false);
+      expect(await store.deleteReplacedFact("default", old.id)).toBe(false);
+      expect(await store.getReplaced("default")).toEqual([]);
+      expect(await contents("ana")).toEqual(["Ana likes coffee"]);
+      expect(await store.getReplaced("ana")).toHaveLength(1);
+    });
+
+    it("puts a replaced fact back in place of the last correction", async () => {
+      const a = await learn("default", "Heating at 22 degrees");
+      const b = await learn("default", "Heating at 20 degrees", [a!]);
+      await learn("default", "Heating at 21 degrees", [b!]);
+      expect(await store.restoreFact("default", a!)).toBe(true);
+      expect(await contents("default")).toEqual(["Heating at 22 degrees"]);
+      expect(await store.getReplaced("default")).toEqual([
+        expect.objectContaining({ content: "Heating at 21 degrees", replacedBy: "Heating at 22 degrees" }),
+        expect.objectContaining({ content: "Heating at 20 degrees", replacedBy: "Heating at 22 degrees" }),
+      ]);
+
+      // Forgetting it takes the whole history along.
+      expect(await store.deleteFact("default", a!)).toBe(true);
+      expect(await store.getReplaced("default")).toEqual([]);
+      expect(stored()).toEqual([]);
+    });
+
+    it("does not put a fact back twice", async () => {
+      const a = await learn("default", "Heating at 22 degrees");
+      const b = await learn("default", "Heating at 20 degrees", [a!]);
+      await learn("default", "Heating at 22 degrees", [b!]);
+      expect(await store.restoreFact("default", a!)).toBe(false);
+      expect(await contents("default")).toEqual(["Heating at 22 degrees"]);
+    });
+
+    it("puts a fact back whose replacement was forgotten by name", async () => {
+      const a = await learn("default", "Heating at 22 degrees");
+      const b = await learn("default", "Heating at 20 degrees", [a!]);
+      await store.deleteReplaced("default", "Heating at 22 degrees");
+      expect(await store.restoreFact("default", a!)).toBe(false);
+      expect(await contents("default")).toEqual(["Heating at 20 degrees"]);
+      expect(b).toBeDefined();
+    });
+
+    it("deletes one replaced fact and what it replaced, nothing else", async () => {
+      const a = await learn("default", "Heating at 22 degrees");
+      const b = await learn("default", "Heating at 20 degrees", [a!]);
+      await learn("default", "Heating at 21 degrees", [b!]);
+      expect(await store.deleteReplacedFact("default", b!)).toBe(true);
+      expect(await contents("default")).toEqual(["Heating at 21 degrees"]);
+      expect(await store.getReplaced("default")).toEqual([]);
+      expect(store.goneSince("default", 0)).toEqual(
+        expect.arrayContaining(["Heating at 20 degrees", "Heating at 22 degrees"])
+      );
+      expect(await store.deleteReplacedFact("default", b!)).toBe(false);
+    });
+
+    it("does not delete a live fact as if it were replaced", async () => {
+      const id = await learn("default", "Ana likes tea");
+      expect(await store.deleteReplacedFact("default", id!)).toBe(false);
+      expect(await contents("default")).toEqual(["Ana likes tea"]);
+    });
+
+    it("remembers which memory is the household's", () => {
+      expect(store.household()).toBeNull();
+      store.setHousehold({ userId: "default", sharedMemory: true });
+      store.setHousehold({ userId: "home", sharedMemory: false });
+      store.close();
+      store = new SqliteMemoryStore(file);
+      expect(store.household()).toEqual({ userId: "home", sharedMemory: false });
+    });
+  });
+
   it("refuses a file written by a newer version instead of guessing", () => {
     store.close();
     const db = new Database(file);

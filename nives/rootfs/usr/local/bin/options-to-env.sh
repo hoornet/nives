@@ -253,6 +253,25 @@ write_env "SHODH_STORAGE" "/data/shodh"
 # The key of that earlier memory's own server, which no longer runs.
 rm -f /data/.shodh_key
 
+# --- Memory page ---
+# The page Home Assistant shows in its sidebar, through ingress (config.yaml).
+write_env "PAGE_PORT" "8099"
+# A new ingress page starts hidden from the sidebar. Show it once, so everyone in
+# the house finds it; whoever turns it off afterwards keeps it off.
+PANEL_SHOWN="/data/.page_panel_shown"
+if [ ! -f "$PANEL_SHOWN" ] && [ -n "$SUPERVISOR_TOKEN" ]; then
+    if curl -sf -o /dev/null --max-time 10 -X POST \
+        -H "Authorization: Bearer ${SUPERVISOR_TOKEN}" \
+        -H "Content-Type: application/json" \
+        -d '{"ingress_panel":true}' \
+        http://supervisor/addons/self/options; then
+        touch "$PANEL_SHOWN"
+        echo "[init] Memory page added to the sidebar"
+    else
+        echo "[init] Could not add the memory page to the sidebar; turn on Show in sidebar on the add-on's page"
+    fi
+fi
+
 # --- API auth ---
 #
 # Hand the token to the companion integration through a file in /config. The

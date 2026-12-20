@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.14.0
+
+- **A page that shows what Nives remembers.** Nives now has a page in Home Assistant's sidebar, for everyone in the house. Read through what it remembers, correct a memory that isn't right, or forget one.
+- **Changed your mind about a correction?** Memories replaced in the last 30 days are listed on the page too, so you can put one back or delete it right away.
+- With Shared memory off, each person also sees the memories Nives keeps only for them, and nobody sees anyone else's.
+- If your memories from an earlier version can't be moved, an administrator can start with an empty memory from the page.
+- Home Assistant will ask for one restart, as with every update. Server 0.23.0.
+
 ## 2.13.4
 
 - **Nives no longer saves door, alarm or Wi-Fi codes, PINs or passwords to its memory**, even when asked to, because anyone who can talk to Nives can hear what it remembers. Error codes and other codes that open nothing are remembered as before. Nives recognises these by how they are said, so if one ever slips through, or you told an earlier version one, ask Nives what it remembers and have it forget it.

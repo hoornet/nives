@@ -1,0 +1,44 @@
+:root {
+  color-scheme: light dark;
+  --bg: #fafafa;
+  --card: #ffffff;
+  --text: #212121;
+  --muted: #6b6b6b;
+  --line: #e0e0e0;
+  --accent: #0f8a6c;
+  --danger: #c62828;
+  font-family: Roboto, "Noto Sans", -apple-system, "Segoe UI", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111111;
+    --card: #1c1c1c;
+    --text: #e1e1e1;
+    --muted: #9b9b9b;
+    --line: #333333;
+    --accent: #3ecfa5;
+    --danger: #ef6c6c;
+  }
+}
+body { margin: 0; background: var(--bg); color: var(--text); }
+main { max-width: 760px; margin: 0 auto; padding: 16px; }
+h1 { font-size: 1.5rem; font-weight: 400; margin: 8px 0; }
+h2 { font-size: 1.1rem; font-weight: 500; margin: 24px 0 4px; }
+h3 { font-size: 0.8rem; font-weight: 500; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 16px 0 4px; }
+.muted { color: var(--muted); }
+#status:empty { display: none; }
+#status { padding: 8px 12px; border-radius: 8px; background: var(--card); border: 1px solid var(--line); }
+section.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 4px 16px 12px; margin: 16px 0; }
+ul { list-style: none; margin: 0; padding: 0; }
+li { display: flex; gap: 8px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
+li:first-child { border-top: 0; }
+li .text { flex: 1 1 260px; overflow-wrap: anywhere; }
+li .text small { display: block; color: var(--muted); }
+li input[type="text"] { flex: 1 1 260px; font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); }
+.buttons { display: flex; gap: 4px; flex-wrap: wrap; }
+button { font: inherit; font-size: 0.875rem; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: var(--accent); cursor: pointer; }
+button:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+button.danger { color: var(--danger); }
+button.primary { background: var(--accent); color: var(--card); border-color: var(--accent); }
+button:disabled { opacity: 0.5; cursor: default; }
+details summary { cursor: pointer; color: var(--muted); padding: 8px 0; }

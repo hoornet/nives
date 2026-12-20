@@ -84,6 +84,17 @@ Provider is selected at startup by `llm/factory.ts` based on `LLM_PROVIDER` conf
 - **Fact categories**: baseline, preference, identity, device, pattern, correction
 - **Smart replacement**: Extractor identifies existing facts that new facts supersede (via `replaces` field)
 
+### Memory page (`page/`)
+
+The page in Home Assistant's sidebar where people read, correct and forget facts and put back or delete replaced ones. A separate Express app (`page/app.ts`), started only when `PAGE_PORT` is set, which only the add-on does (ingress port 8099). It has none of the API's routes.
+
+- It answers only the Supervisor's ingress address (`page/identity.ts`, `fromSupervisor`, read from the socket, never from forwarded headers).
+- Who is looking comes from the Supervisor's `X-Remote-User-*` headers, trusted only from Supervisor 2026.10.4 on (`supervisorCheck`); before that, or without the headers, the page shows the household memory only and nobody is an administrator. `system-admin` in `X-Remote-User-Groups` makes an administrator.
+- Which memory a request touches is decided on the server from the viewer: `household` is the id `PUT /api/household` reported, `mine` is the viewer's own id and exists only with shared memory off. Never take an owner from the URL or the body.
+- Fact text is learned from chat and the page runs on Home Assistant's origin: the script renders it with `textContent` only, the content security policy allows no inline script, and changes need a JSON body plus the `X-Nives-Page` header.
+- Starting fresh, when the earlier memories can't be moved, is for administrators only (`MemoryMove.startFresh`).
+- The HTML, script and style are in `page/assets/`, which `tsc` doesn't copy: `npm run build` and the add-on's Dockerfile copy them.
+
 ## Development Commands
 
 All commands run from `src/home-mind-server/`:
@@ -208,6 +219,7 @@ Optional bearer token auth via `API_TOKEN` env var. When set, all endpoints exce
 - `GET /api/memory/:userId` — List user's facts
 - `POST /api/memory/:userId/facts` — Add fact manually
 - `POST /api/memory/:userId/merge`: one-time copy of other known users' facts into this user (see "Whose memory" above). Returns `{ merged, sources: [{ userId, copied, duplicates }] }`, or `{ merged: 0, skipped: true }` once it has run
+- `PUT /api/household`: the integration reports, on every setup, `{ userId, sharedMemory }`: which memory is the household's and whether each person has their own. Stored in the memory file's `meta` table for the memory page
 - `DELETE /api/memory/:userId` — Clear all facts
 - `DELETE /api/memory/:userId/facts/:factId` — Delete specific fact
 - `GET /api/conversations/:userId` — List conversations

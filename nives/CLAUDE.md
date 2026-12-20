@@ -38,7 +38,8 @@ HA Supervisor
   └── Nives Add-on (single Docker container)
         ├── s6-overlay (process supervisor)
         │   ├── init-options (oneshot) — reads /data/options.json → env vars
-        │   ├── nives-server (longrun) — Node.js conversation server on port 3100
+        │   ├── nives-server (longrun) — Node.js conversation server on port 3100,
+        │   │                            and the memory page on ingress port 8099
         │   └── install-integration, discovery (oneshots)
         └── /data (persistent volume)
               ├── memory.db — long-term memory (SQLite)

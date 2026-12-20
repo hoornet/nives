@@ -179,19 +179,29 @@ export async function startShodh(storage: string, binary = SHODH_BINARY): Promis
   throw new Error(`Shodh did not start: ${ended ?? "no answer in time"}`);
 }
 
+export interface MemoryMove {
+  /** Stop trying. */
+  stop(): void;
+  /**
+   * Give up on the earlier memories and use the new memory empty. Their data
+   * stays on disk as long as after a move. False if there was nothing waiting.
+   */
+  startFresh(): Promise<boolean>;
+}
+
 /**
  * Move the memories if that has not happened yet. Returns once they are there
  * or the first try failed; then it goes on trying in the background, with the
- * store closed for changes. The returned function stops that.
+ * store closed for changes.
  */
 export async function moveShodhMemories(
   store: SqliteMemoryStore,
   ha: Pick<HomeAssistantClient, "callService">,
   { shodhUrl, shodhApiKey = "", shodhStorage, retryMs = 600_000, start = startShodh }: MoveOptions
-): Promise<() => void> {
+): Promise<MemoryMove> {
   if (shodhStorage) store.onCleared = () => fs.rm(shodhStorage, { recursive: true, force: true });
   const hasOldData = Boolean(shodhUrl) || (shodhStorage !== undefined && existsSync(shodhStorage));
-  if (store.importRecord() || !hasOldData) return () => {};
+  if (store.importRecord() || !hasOldData) return { stop: () => {}, startFresh: async () => false };
 
   store.importPending = true;
   let timer: NodeJS.Timeout | undefined;
@@ -228,6 +238,7 @@ export async function moveShodhMemories(
       console.log(`[memory] Moved ${moved} facts of ${users} users to the new memory (${duplicates} duplicates)`);
       if (noticed) await clearNotice();
     } catch (err) {
+      if (stopped) return;
       console.warn(`[memory] Could not move the earlier memories, trying again later: ${String(err)}`);
       noticed = true;
       await notice("create", IMPORT_FAILED_MESSAGE);
@@ -235,9 +246,20 @@ export async function moveShodhMemories(
     }
   };
   await attempt();
-  return () => {
+  const stop = () => {
     stopped = true;
     clearTimeout(timer);
+  };
+  return {
+    stop,
+    startFresh: async () => {
+      if (!store.importPending) return false;
+      stop();
+      store.importFacts([], true);
+      console.log("[memory] Started with an empty memory; the earlier memories could not be read");
+      await notice("dismiss");
+      return true;
+    },
   };
 }
 
