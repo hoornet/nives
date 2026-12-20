@@ -1130,8 +1130,11 @@ describe("handleToolCall get_history normalization", () => {
     await handleToolCall(ha, "call_service", { domain: "lock", service: "unlock", data: { code: 4711 } });
     await handleToolCall(ha, "create_automation", { alias: "x", action });
     await handleToolCall(ha, "create_automation", { alias: "x", action: JSON.stringify(action) });
+    vi.mocked(ha.callServiceAsAssistant).mockRejectedValueOnce(new Error("HA API error 400: Invalid code 4711"));
+    await handleToolCall(ha, "call_service", { domain: "lock", service: "unlock", data: { user_code: "4711" } });
     const out = JSON.stringify(log.mock.calls);
     log.mockRestore();
+    expect(out).toContain("HA API error 400");
     expect(out).not.toContain("4711");
     expect(out.match(/kept/g)).toHaveLength(2);
   });

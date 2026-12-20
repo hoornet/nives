@@ -7,7 +7,7 @@
 
 import OpenAI from "openai";
 import type { Config } from "../config.js";
-import { loggableError } from "../llm/provider-error.js";
+import { loggableError, SDK_LOG_LEVEL } from "../llm/provider-error.js";
 
 export interface ISttService {
   transcribe(audioBuffer: Buffer, mimeType: string, filename: string, language?: string): Promise<string>;
@@ -102,6 +102,7 @@ export class OpenAISttService implements ISttService {
     this.client =
       options.client ??
       new OpenAI({
+        logLevel: SDK_LOG_LEVEL,
         apiKey,
         maxRetries: 0,
         ...(baseUrl ? { baseURL: baseUrl } : {}),

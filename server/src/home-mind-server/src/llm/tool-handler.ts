@@ -21,6 +21,7 @@ import {
   MATCH_THRESHOLD,
 } from "../memory/fact-resolution.js";
 import type { Fact } from "../memory/types.js";
+import { describeToolFailure, describeToolInput } from "./log-input.js";
 
 /**
  * Per-request context for tools that need conversation continuity (e.g. the
@@ -211,13 +212,7 @@ export async function handleToolCall(
   ctx?: ToolContext
 ): Promise<unknown> {
   const start = Date.now();
-  // What the user wants forgotten must not live on in the log, nor must a code.
-  const logged =
-    toolName === "forget_memory"
-      ? "(not logged)"
-      : // Also inside an automation's parts, which some models send as JSON text.
-        JSON.stringify(input).replace(/(\\*"code\\*"\s*:\s*)(\\*"[^"\\]*\\*"|[^,}\]\s]+)/g, "$1(not logged)");
-  console.log(`[tool] ${toolName} called with: ${logged}`);
+  console.log(`[tool] ${toolName} called with: ${describeToolInput(toolName, input)}`);
   // Set once a confirmed automation change is being written to Home Assistant;
   // only a failure after that point hands the confirmation back.
   let committing = false;
@@ -611,7 +606,7 @@ export async function handleToolCall(
   } catch (error) {
     const elapsed = Date.now() - start;
     const message = error instanceof Error ? error.message : String(error);
-    console.log(`[tool] ${toolName} failed in ${elapsed}ms: ${message}`);
+    console.log(`[tool] ${toolName} failed in ${elapsed}ms: ${describeToolFailure(toolName, input, error)}`);
 
     // A gated change only reaches Home Assistant once the user has confirmed
     // it, and that confirmation was consumed on the way in. If writing it then
