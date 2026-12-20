@@ -37,8 +37,6 @@ export const FORGET_FILTER_THRESHOLD = 0.85;
 export interface FactGroup {
   /** Original content of the first fact in the group (display form). */
   content: string;
-  /** Its factKey — the confirm gate's identity for this memory. */
-  key: string;
   /** Every fact carrying this content; commit deletes them all. */
   ids: string[];
 }
@@ -220,7 +218,6 @@ export function resolveForgetQuery(query: string, facts: Fact[]): ResolutionResu
       const exact = normalized === normalizedQuery;
       groups.set(key, {
         content: fact.content,
-        key,
         ids: [fact.id],
         score: exact ? 1 : diceScore(queryTokens, tokenSet(normalized)),
         exact,
@@ -237,7 +234,7 @@ export function resolveForgetQuery(query: string, facts: Fact[]): ResolutionResu
   );
   if (ranked.length === 0) return { status: "none", suggestions: [] };
 
-  const strip = ({ content, key, ids }: ScoredGroup): FactGroup => ({ content, key, ids });
+  const strip = ({ content, ids }: ScoredGroup): FactGroup => ({ content, ids });
   const best = ranked[0];
 
   const verbatim = groups.get(factKey(query));

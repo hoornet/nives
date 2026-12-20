@@ -10,7 +10,7 @@ import {
   noteRequest,
   recordPreview,
   describePending,
-  pendingIdentities,
+  pendingMemories,
   clearIdentity,
   rearmConfirmation,
 } from "./automation-confirmations.js";
@@ -71,41 +71,43 @@ async function alreadyGoneResult(
   if (!ctx.conversationId) return null;
   const conversationId = gateOf(ctx.conversationId, userId);
   const present = new Set(facts.map((f) => factKey(f.content)));
-  if (present.has(factKey(query))) return null; // names a memory that is there
-  for (const identity of pendingIdentities(conversationId, "forget_memory")) {
-    if (present.has(identity)) continue; // still there → ordinary confirm flow
-    if (contentSimilarity(query, identity) < MATCH_THRESHOLD) continue; // unrelated pending forget
-    noteForgetTargets(ctx, identity);
-    // Replaced is only hidden. With the user's yes it goes for good.
-    const turn = { ...ctx, turnId: ctx.turnId ?? "" };
-    if (!isConfirmed(conversationId, "forget_memory", {}, turn, identity)) {
-      recordPreview(conversationId, "forget_memory", {}, turn, identity);
-      return {
-        confirmation_required: true,
-        memory_to_forget: identity,
-        message:
-          "NOTHING has been deleted yet. A newer memory has replaced this one, so it is no longer used; its old text would be deleted for good after 30 days. Tell the user so and ask whether to delete it now. Then STOP. After they say yes in their NEXT message, call forget_memory again with the same query.",
-      };
-    }
-    try {
-      await memory.deleteReplaced(userId, identity);
-    } catch (err) {
-      console.error("[memory] Could not delete a replaced fact:", err);
-      rearmConfirmation(conversationId, "forget_memory", {}, performance.now(), identity, turn.turnId);
-      return { error: COULD_NOT_DELETE };
-    }
-    clearIdentity(conversationId, "forget_memory", identity);
+  const wanted = factKey(query);
+  if (present.has(wanted)) return null; // names a memory that is there
+  const replaced = pendingMemories(conversationId).filter((old) => !present.has(factKey(old)));
+  // The very same text first. Anything looser goes by the key, which keeps two alike memories further apart.
+  const text =
+    replaced.find((old) => factKey(old) === wanted) ??
+    replaced.find((old) => contentSimilarity(query, factKey(old)) >= MATCH_THRESHOLD);
+  if (text === undefined) return null;
+  noteForgetTargets(ctx, text);
+  // Replaced is only hidden. With the user's yes it goes for good.
+  const turn = { ...ctx, turnId: ctx.turnId ?? "" };
+  if (!isConfirmed(conversationId, "forget_memory", {}, turn, text)) {
+    recordPreview(conversationId, "forget_memory", {}, turn, text);
     return {
-      already_gone: true,
+      confirmation_required: true,
+      memory_to_forget: text,
       message:
-        "That memory is no longer stored — it was removed after you previewed it (a newer fact replaced it). The user's request is ALREADY satisfied: tell them it is forgotten. Do NOT report a failure, do NOT say you could not find it, and do NOT offer to forget any other memory instead.",
+        "NOTHING has been deleted yet. A newer memory has replaced this one, so it is no longer used; its old text would be deleted for good after 30 days. Tell the user so and ask whether to delete it now. Then STOP. After they say yes in their NEXT message, call forget_memory again with the same query.",
     };
   }
-  return null;
+  try {
+    await memory.deleteReplaced(userId, text);
+  } catch (err) {
+    console.error("[memory] Could not delete a replaced fact:", err);
+    rearmConfirmation(conversationId, "forget_memory", {}, performance.now(), text, turn.turnId);
+    return { error: COULD_NOT_DELETE };
+  }
+  clearIdentity(conversationId, "forget_memory", text);
+  return {
+    already_gone: true,
+    message:
+      "That memory is no longer stored — it was removed after you previewed it (a newer fact replaced it). The user's request is ALREADY satisfied: tell them it is forgotten. Do NOT report a failure, do NOT say you could not find it, and do NOT offer to forget any other memory instead.",
+  };
 }
 
 const COULD_NOT_DELETE =
-  "The memory service could not delete that right now. Tell the user it didn't work and to ask again in a moment — a repeat request will delete it straight away without another confirmation.";
+  "The memory service could not delete that right now. Tell the user it didn't work and to ask again in a moment. They may have to confirm once more.";
 
 /** A yes counts only for the person whose memory the preview was about. */
 const gateOf = (conversationId: string, userId: string) => `${conversationId}\u0000${userId}`;
@@ -583,8 +585,8 @@ export async function handleToolCall(
           };
           break;
         }
-        if (!isConfirmed(conversationId, "forget_memory", input, { ...ctx, turnId }, group.key)) {
-          recordPreview(conversationId, "forget_memory", input, { ...ctx, turnId }, group.key);
+        if (!isConfirmed(conversationId, "forget_memory", input, { ...ctx, turnId }, group.content)) {
+          recordPreview(conversationId, "forget_memory", input, { ...ctx, turnId }, group.content);
           result = {
             confirmation_required: true,
             memory_to_forget: group.content,
@@ -601,7 +603,7 @@ export async function handleToolCall(
           console.error("[memory] Could not delete a fact:", err);
           // Re-arm the slot so a "try again" commits immediately instead of
           // restarting the confirm dance.
-          rearmConfirmation(conversationId, "forget_memory", input, performance.now(), group.key, turnId);
+          rearmConfirmation(conversationId, "forget_memory", input, performance.now(), group.content, turnId);
           result = {
             error: COULD_NOT_DELETE,
           };

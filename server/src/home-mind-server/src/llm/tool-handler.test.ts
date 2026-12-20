@@ -1369,6 +1369,16 @@ describe("handleToolCall forget_memory", () => {
     expect(retry.success).toBe(true);
   });
 
+  it("promises nothing about the next time when a deletion fails", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    memory.deleteFact = vi.fn().mockRejectedValue(new Error("disk full"));
+    const message = "Forget my canary word";
+    const ask = (turnId: string, said: string) => handleToolCall(ha, "forget_memory", { query: CANARY }, { ...ctx(turnId), message: said });
+    await ask("t1", message);
+    expect(await ask("t2", "yes")).toMatchObject({ error: expect.stringContaining("may have to confirm once more") });
+    expect(await ask("t3", message)).toMatchObject({ confirmation_required: true });
+  });
+
   it("does not delete on the model's own retry in the turn that failed", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     memory.deleteFact = vi.fn().mockRejectedValueOnce(new Error("disk full")).mockResolvedValue(true);
@@ -1611,7 +1621,49 @@ describe("handleToolCall forget_memory — previewed memory vanishes before conf
     expect(confirm.memory_to_forget).toBeUndefined();
     expect(memory.deleteFact).not.toHaveBeenCalled();
     // The replaced fact is hidden, not gone: forgetting has to reach it.
-    expect(memory.deleteReplaced).toHaveBeenCalledWith("user-1", "user's name is jure");
+    expect(memory.deleteReplaced).toHaveBeenCalledWith("user-1", "User's name is Jure");
+  });
+
+  it("knows the replaced memory by its text, however the minus is spaced", async () => {
+    for (const query of ["Calibration-5", "Calibration -5", "the Calibration-5"]) {
+      clearConfirmation(CONV);
+      vi.mocked(memory.deleteReplaced).mockClear();
+      memory.getFacts = vi.fn().mockResolvedValue([fact("f-old", "Calibration -5")]);
+      await handleToolCall(ha, "forget_memory", { query: "Calibration -5" }, ctx("t1"));
+      memory.getFacts = vi.fn().mockResolvedValue([fact("f-new", "Calibration 5")]);
+      await handleToolCall(ha, "forget_memory", { query: "Calibration 5" }, ctx("t2"));
+      expect(await handleToolCall(ha, "forget_memory", { query }, ctx("t3"))).toMatchObject({ already_gone: true });
+      expect(memory.deleteReplaced).toHaveBeenCalledWith("user-1", "Calibration -5");
+      expect(memory.deleteFact).not.toHaveBeenCalled();
+    }
+  });
+
+  it("does not take one room's memory for another's", async () => {
+    const [bedroom, kitchen] = ["Bedroom sensor calibration -5", "Kitchen sensor calibration -5"];
+    for (const query of ["Kitchen sensor calibration: -5", "the kitchen sensor calibration -5"]) {
+      for (const order of [[bedroom, kitchen], [kitchen, bedroom]]) {
+        for (const left of [[], [fact("f-kitchen", kitchen)]]) {
+          clearConfirmation(CONV);
+          vi.mocked(memory.deleteReplaced).mockClear();
+          memory.getFacts = vi.fn().mockResolvedValue(order.map((text) => fact(text, text)));
+          for (const text of order) await handleToolCall(ha, "forget_memory", { query: text }, ctx("t1"));
+          memory.getFacts = vi.fn().mockResolvedValue([fact("f-b7", "Bedroom sensor calibration -7"), ...left]);
+          vi.mocked(memory.deleteFact).mockClear();
+          await handleToolCall(ha, "forget_memory", { query }, ctx("t2"));
+          expect(vi.mocked(memory.deleteReplaced).mock.calls).toEqual(left.length ? [] : [["user-1", kitchen]]);
+          expect(vi.mocked(memory.deleteFact).mock.calls).toEqual(left.length ? [["user-1", "f-kitchen"]] : []);
+        }
+      }
+    }
+  });
+
+  it("quotes the one that was named when several were replaced", async () => {
+    const dogs = ["My dog is called Fido", "My dog is called Max"];
+    memory.getFacts = vi.fn().mockResolvedValue(dogs.map((dog) => fact(dog, dog)));
+    for (const query of dogs) await handleToolCall(ha, "forget_memory", { query }, ctx("t1"));
+    memory.getFacts = vi.fn().mockResolvedValue([]);
+    const again = { ...ctx("t2"), message: "" };
+    expect(await handleToolCall(ha, "forget_memory", { query: dogs[1] }, again)).toMatchObject({ memory_to_forget: dogs[1] });
   });
 
   it("asks before it deletes what was replaced, too", async () => {
@@ -1620,14 +1672,15 @@ describe("handleToolCall forget_memory — previewed memory vanishes before conf
       handleToolCall(ha, "forget_memory", { query: "User's name is Jure" }, { ...ctx(turnId), message: said });
     await forget("t1");
     memory.getFacts = vi.fn().mockResolvedValue([fact("f-new", "User's name is HAL 9000")]);
-    expect(await forget("t2")).toMatchObject({ confirmation_required: true, memory_to_forget: "user's name is jure" });
+    expect(await forget("t2")).toMatchObject({ confirmation_required: true, memory_to_forget: "User's name is Jure" });
     expect(memory.deleteReplaced).not.toHaveBeenCalled();
     vi.spyOn(console, "error").mockImplementation(() => {});
     vi.mocked(memory.deleteReplaced).mockRejectedValueOnce(new Error("disk full"));
     expect(await forget("t2b", "yes")).toHaveProperty("error");
     vi.mocked(memory.deleteReplaced).mockClear();
     const older = { ...ctx("t2b"), turnId: "t0", arrived: 0 };
-    expect(await handleToolCall(ha, "forget_memory", { query: "User's name is Jure" }, older)).toMatchObject({ confirmation_required: true });
+    const asked = await handleToolCall(ha, "forget_memory", { query: "my name is jure" }, older);
+    expect(asked).toMatchObject({ confirmation_required: true, memory_to_forget: "User's name is Jure" });
     expect(await forget("t3", "yes")).toMatchObject({ already_gone: true });
     expect(memory.deleteReplaced).toHaveBeenCalledTimes(1);
   });
@@ -1637,7 +1690,7 @@ describe("handleToolCall forget_memory — previewed memory vanishes before conf
     memory.getFacts = vi.fn().mockResolvedValue([fact("f-new", "User's name is HAL 9000")]);
     const again = { ...ctx("t2"), message: "" };
     await handleToolCall(ha, "forget_memory", { query: "User's name is Jure" }, again);
-    expect(again.forgetTargets).toEqual(["user's name is jure"]);
+    expect(again.forgetTargets).toEqual(["User's name is Jure"]);
   });
 
   it("a request for a memory that is there is about that one, whatever was previewed", async () => {
