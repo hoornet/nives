@@ -498,10 +498,11 @@ describe("identityOverride (content-identity gating for forget_memory)", () => {
   });
 
   it("confirms in a later turn when the same override was previewed", () => {
-    previewed(conv, "forget_memory", { query: "my name is jure" }, turn("turn-1"), "user s name is jure");
-    // Confirm call has a REWORDED query — only the override identity matters.
+    previewed(conv, "forget_memory", { query: "my name is jure" }, turn("turn-1"), "User's name is Jure");
+    // Confirm call has a REWORDED query — only the memory matters,
+    // and a copy that differs in case or a full stop is the same one.
     expect(
-      isConfirmed(conv, "forget_memory", { query: "User's name is Jure" }, turn("turn-2"), "user s name is jure")
+      isConfirmed(conv, "forget_memory", { query: "User's name is Jure" }, turn("turn-2"), "user's name is Jure.")
     ).toBe(true);
   });
 

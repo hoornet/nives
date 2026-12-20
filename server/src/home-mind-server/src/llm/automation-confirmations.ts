@@ -19,8 +19,12 @@
  * shown.
  */
 
+import { factKey } from "../memory/fact-resolution.js";
+
 interface PendingPreview {
   conversationId: string;
+  /** The text of the memory it is about, as stored, for quoting it. */
+  memory?: string;
   turnId: string;
   createdAt: number;
   /** When that turn ended with words of the model. What nobody was shown, nobody can have agreed to. */
@@ -175,9 +179,9 @@ function slotKey(
   conversationId: string,
   toolName: string,
   input: Record<string, unknown>,
-  identityOverride?: string
+  memory?: string
 ): string {
-  const identity = identityOverride ?? identityKey(toolName, input);
+  const identity = memory === undefined ? identityKey(toolName, input) : factKey(memory);
   return `${conversationId}\u0000${toolName}\u0000${identity}`;
 }
 
@@ -226,7 +230,7 @@ function identityKey(toolName: string, input: Record<string, unknown>): string {
   // bug all over again. A tool whose identity can't be derived from its input
   // (e.g. forget_memory, whose stable identity is the RESOLVED fact content,
   // not the raw query the model rewords between turns) must pass
-  // identityOverride to isConfirmed/recordPreview instead of relying on this.
+  // that text to isConfirmed/recordPreview instead of relying on this.
   return "";
 }
 
@@ -285,9 +289,9 @@ export function isConfirmed(
   toolName: string,
   input: Record<string, unknown>,
   turn: Turn,
-  identityOverride?: string
+  memory?: string
 ): boolean {
-  const key = slotKey(conversationId, toolName, input, identityOverride);
+  const key = slotKey(conversationId, toolName, input, memory);
   const entry = pending.get(key);
   if (entry) {
     if (Date.now() - entry.createdAt > TTL_MS) {
@@ -303,7 +307,7 @@ export function isConfirmed(
     return false;
   }
 
-  if (toolName !== "create_automation" || identityOverride !== undefined) return false;
+  if (toolName !== "create_automation" || memory !== undefined) return false;
 
   const wanted = normalizeAlias(input.alias);
   const prefix = slotKey(conversationId, toolName, {}, "");
@@ -348,14 +352,15 @@ export function rearmConfirmation(
   toolName: string,
   input: Record<string, unknown>,
   since: number,
-  identityOverride?: string,
+  memory?: string,
   turnId = ""
 ): void {
-  pending.set(slotKey(conversationId, toolName, input, identityOverride), {
+  pending.set(slotKey(conversationId, toolName, input, memory), {
     conversationId,
     turnId,
     createdAt: Date.now(),
     shownAt: since,
+    memory,
   });
 }
 
@@ -375,9 +380,9 @@ export function recordPreview(
   toolName: string,
   input: Record<string, unknown>,
   turn: Turn,
-  identityOverride?: string
+  memory?: string
 ): void {
-  const key = slotKey(conversationId, toolName, input, identityOverride);
+  const key = slotKey(conversationId, toolName, input, memory);
   const earlier = [key, ...(toolName === "create_automation" ? reworded(conversationId, input, turn) : [])];
   if (earlier.some((k) => pending.has(k) && saysNothingAbout(pending.get(k)!, turn))) return;
   // The model's own retry in the turn that failed (see rearmConfirmation) changes nothing either.
@@ -385,11 +390,11 @@ export function recordPreview(
   if (own?.turnId === turn.turnId && own.shownAt !== undefined) return;
   for (const k of earlier) pending.delete(k);
   noteRequest(conversationOf(conversationId), turn);
-  pending.set(key, { conversationId, turnId: turn.turnId, createdAt: Date.now() });
+  pending.set(key, { conversationId, turnId: turn.turnId, createdAt: Date.now(), memory });
 }
 
 /**
- * Identities with a live preview for this conversation + tool.
+ * The memories with a live preview in this conversation, as they were stored.
  *
  * forget_memory uses this to notice that the memory it previewed has since
  * disappeared — the fact extractor's own replace-on-update path can delete it
@@ -398,9 +403,9 @@ export function recordPreview(
  * ("User's name is Jure" → "User's name is HAL 9000" scores 0.73), so the
  * assistant offers to forget the name the user just set.
  */
-export function pendingIdentities(conversationId: string, toolName: string): string[] {
+export function pendingMemories(conversationId: string): string[] {
   const now = Date.now();
-  const prefix = slotKey(conversationId, toolName, {}, "");
+  const prefix = slotKey(conversationId, "forget_memory", {}, "");
   const found: string[] = [];
   for (const [key, entry] of pending) {
     if (!key.startsWith(prefix)) continue;
@@ -408,14 +413,14 @@ export function pendingIdentities(conversationId: string, toolName: string): str
       pending.delete(key);
       continue;
     }
-    found.push(key.slice(prefix.length));
+    if (entry.memory !== undefined) found.push(entry.memory);
   }
   return found;
 }
 
 /** Drop one specific pending preview (e.g. what it referred to is already gone). */
-export function clearIdentity(conversationId: string, toolName: string, identity: string): void {
-  pending.delete(slotKey(conversationId, toolName, {}, identity));
+export function clearIdentity(conversationId: string, toolName: string, memory: string): void {
+  pending.delete(slotKey(conversationId, toolName, {}, memory));
 }
 
 /** Drop ALL of a conversation's pending previews (e.g. the user changed their mind). */

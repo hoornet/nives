@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.13.3
+
+- **The log also leaves out codes with Slovenian names**, such as koda, geslo, šifra and PIN, also in the name of a helper, such as `input_number.koda_vrata`. If you have posted a log from an earlier version somewhere public, check it for codes, and look through a new one before you post it.
+- **A message that mentions a code or a password is left out of the log as a whole**, for example a notification that says "Geslo je hruska".
+- If a memory can't be deleted right away, Nives asks you to try again in a moment and says that you may have to confirm once more.
+- If a newer memory replaces one while Nives is still asking whether to forget it, Nives quotes the old one the way it was saved.
+- Home Assistant will ask for one restart, as with every update. Server 0.22.3.
+
 ## 2.13.2
 
 - **Assist tells you what went wrong with your AI provider.** If the key is refused, for example, Nives now says so and suggests checking the API key, in the chat, by voice and in AI tasks.
