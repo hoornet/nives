@@ -9,7 +9,7 @@ import { SqliteMemoryStore } from "../memory/sqlite-store.js";
 import { createRouter } from "../api/routes.js";
 import type { IChatEngine } from "../llm/interface.js";
 import { createPageApp, type PageOptions } from "./app.js";
-import { atLeast, fromSupervisor, supervisorCheck, viewerOf } from "./identity.js";
+import { atLeast, fromSupervisor, SupervisorUnknown, supervisorCheck, viewerOf } from "./identity.js";
 
 const ANA_ID = "a0".repeat(16);
 const BOSS_ID = "b0".repeat(16);
@@ -143,6 +143,17 @@ describe("the memory page", () => {
       });
       expect(forget.status).toBe(200);
       expect(await memory.getFacts("default")).toEqual([expect.objectContaining({ content: "The alarm is the Ajax one" })]);
+    });
+
+    it("is read-only for everyone while it can't tell who is looking", async () => {
+      const rex = await learn("default", "The dog is called Rex");
+      await serve({ trusted: () => Promise.reject(new SupervisorUnknown()) });
+      expect((await state(BOSS)).viewer).toEqual({ name: null, admin: false, readOnly: true });
+      const response = await fetch(`${url}/api/memories/household/facts/${rex}`, {
+        method: "DELETE",
+        headers: { ...PAGE, ...BOSS },
+      });
+      expect(response.status).toBe(403);
     });
 
     it("lets a read-only user look but not change anything", async () => {
@@ -395,8 +406,20 @@ describe("who opened the page", () => {
     vi.restoreAllMocks();
   });
 
-  it("does not trust a Supervisor it can't ask", async () => {
-    const trusted = supervisorCheck(() => Promise.reject(new Error("down")));
-    expect(await trusted()).toBe(false);
+  it("does not trust a Supervisor it can't ask, and asks again soon", async () => {
+    vi.useFakeTimers({ now: 0 });
+    const version = vi.fn<() => Promise<string | null>>().mockRejectedValue(new Error("down"));
+    const trusted = supervisorCheck(version);
+    await expect(trusted()).rejects.toBeInstanceOf(SupervisorUnknown);
+    await expect(trusted()).rejects.toBeInstanceOf(SupervisorUnknown);
+    expect(version).toHaveBeenCalledTimes(1);
+    version.mockResolvedValue(null);
+    vi.setSystemTime(31 * 1000);
+    await expect(trusted()).rejects.toBeInstanceOf(SupervisorUnknown);
+    version.mockResolvedValue("2026.12.4");
+    vi.setSystemTime(62 * 1000);
+    expect(await trusted()).toBe(true);
+    expect(version).toHaveBeenCalledTimes(3);
+    vi.useRealTimers();
   });
 });

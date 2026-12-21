@@ -274,7 +274,7 @@ the house can open. It lists what Nives remembers for the household, and anyone
 can correct a memory there or forget it. Memories replaced in the last 30 days
 are listed underneath, where you can put one back or delete it right away. A
 code, PIN or password an earlier version saved is shown as hidden, so you can
-forget it without it being read out on the page. With
+forget it; like Nives itself, the page recognises these by how they are said. With
 **Shared memory** off, each person also sees the memories Nives keeps only for
 them, and nobody else's. That part needs Home Assistant's Supervisor 2026.10.4 or
 newer, which tells the page who is looking; with an older one, the page shows

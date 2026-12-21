@@ -16,8 +16,14 @@ export const SUPERVISOR_ADDRESS = "172.30.32.2";
 /** The first Supervisor whose user headers can be trusted, groups included. */
 export const TRUSTED_SUPERVISOR = "2026.10.4";
 
-/** How long to wait before asking an older or silent Supervisor again. */
+/** How long to wait before asking an older Supervisor again. */
 const RECHECK_MS = 10 * 60 * 1000;
+
+/** How long to wait before asking again a Supervisor that didn't answer. */
+const RETRY_MS = 30 * 1000;
+
+/** The Supervisor's version could not be read: who is looking is not known. */
+export class SupervisorUnknown extends Error {}
 
 export interface Viewer {
   /** Their Home Assistant user id; missing when the Supervisor can't be trusted with it. */
@@ -81,24 +87,30 @@ export function viewerOf(headers: DistinctHeaders, trusted: boolean): Viewer {
 /**
  * Whether the running Supervisor's headers can be trusted. Asks once, and again
  * after a while as long as the answer is no, since the Supervisor updates itself.
+ * Rejects with `SupervisorUnknown` while it can't be asked, so the page can turn
+ * read-only rather than treat everyone as the older Supervisor's anyone.
  */
 export function supervisorCheck(version: () => Promise<string | null>): () => Promise<boolean> {
-  let trusted = false;
+  let answer: "trusted" | "older" | "unknown" | undefined;
   let askedAt = -Infinity;
   let asking: Promise<boolean> | undefined;
   return async () => {
-    if (trusted || Date.now() - askedAt < RECHECK_MS) return trusted;
+    if (answer === "trusted") return true;
+    const wait = answer === "unknown" ? RETRY_MS : RECHECK_MS;
+    if (answer !== undefined && Date.now() - askedAt < wait) {
+      if (answer === "unknown") throw new SupervisorUnknown();
+      return false;
+    }
     asking ??= version()
+      .catch(() => null)
       .then((v) => {
-        trusted = v !== null && atLeast(v, TRUSTED_SUPERVISOR);
-        if (!trusted) {
-          console.log(
-            `[page] Supervisor ${v ?? "version unknown"}: the memory page shows the household memory only`
-          );
+        answer = v === null ? "unknown" : atLeast(v, TRUSTED_SUPERVISOR) ? "trusted" : "older";
+        if (answer === "older") {
+          console.log(`[page] Supervisor ${v}: the memory page shows the household memory only`);
         }
-        return trusted;
+        if (answer === "unknown") throw new SupervisorUnknown();
+        return answer === "trusted";
       })
-      .catch(() => false)
       .finally(() => {
         askedAt = Date.now();
         asking = undefined;
