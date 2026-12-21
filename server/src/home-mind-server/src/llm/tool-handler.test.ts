@@ -89,6 +89,34 @@ describe("handleToolCall", () => {
     expect(result).toEqual({ state: "on" });
   });
 
+  it("hands the model no credentials or coordinates", async () => {
+    vi.mocked(ha.getState).mockResolvedValueOnce({
+      entity_id: "sensor.garden",
+      state: "idle",
+      attributes: { access_token: "abc", entity_picture: "/api/picture/garden?token=abc", friendly_name: "Garden" },
+      last_changed: "",
+      last_updated: "",
+    });
+    expect(await handleToolCall(ha, "get_state", { entity_id: "sensor.garden" })).toEqual({
+      entity_id: "sensor.garden",
+      state: "idle",
+      attributes: { friendly_name: "Garden" },
+      last_changed: "",
+      last_updated: "",
+    });
+    const phone = { entity_id: "device_tracker.phone", state: "home", attributes: { latitude: 46, longitude: 14, friendly_name: "Phone" } };
+    const shown = [{ entity_id: "device_tracker.phone", state: "home", attributes: { friendly_name: "Phone" } }];
+    vi.mocked(ha.getEntities).mockResolvedValueOnce([phone] as never);
+    expect(await handleToolCall(ha, "get_entities", {})).toEqual(shown);
+    vi.mocked(ha.searchEntities).mockResolvedValueOnce([phone] as never);
+    expect(await handleToolCall(ha, "search_entities", { query: "phone" })).toEqual(shown);
+    vi.mocked(ha.callServiceAsAssistant).mockResolvedValueOnce({ changed_states: [phone], service_response: {} } as never);
+    expect(await handleToolCall(ha, "call_service", { domain: "light", service: "turn_on", entity_id: "light.kitchen" })).toEqual({
+      changed_states: shown,
+      service_response: {},
+    });
+  });
+
   it("dispatches get_entities to ha.getEntities", async () => {
     const result = await handleToolCall(ha, "get_entities", {
       domain: "light",
@@ -1059,6 +1087,7 @@ describe("extractAndStoreFacts", () => {
   it("never logs what a fact says", async () => {
     const out = [vi.spyOn(console, "log"), vi.spyOn(console, "debug")].map((spy) => spy.mockImplementation(() => {}));
     vi.mocked(extractor.extract).mockResolvedValue([
+      { content: "The bumblebee lamp is in the hallway", category: "device", confidence: 1 },
       { content: "Alarm code word is bumblebee", category: "identity", confidence: 1 },
       { content: "The bumblebee light is currently red", category: "device", confidence: 1 },
       { content: "User's password hint is bumblebee", category: "identity", confidence: 1 },

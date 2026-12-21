@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.13.4
+
+- **Nives no longer saves door, alarm or Wi-Fi codes, PINs or passwords to its memory**, even when asked to, because anyone who can talk to Nives can hear what it remembers. Error codes and other codes that open nothing are remembered as before. Nives recognises these by how they are said, so if one ever slips through, or you told an earlier version one, ask Nives what it remembers and have it forget it.
+- **Notifications from Nives are plain**: a title and a message, with display options such as priority, a tag or a sound, but no links to tap, buttons, pictures or files. Automations that send notifications with buttons keep working, and you can still change them in Home Assistant, though no longer by asking Nives.
+- **When Nives looks at your devices, it no longer sees access tokens or GPS coordinates**.
+- When Nives turns something on, it only hears back about devices you have exposed, as long as **Limit Nives to exposed entities** is on (the default).
+- Home Assistant will ask for one restart, as with every update. Server 0.22.4.
+
 ## 2.13.3
 
 - **The log also leaves out codes with Slovenian names**, such as koda, geslo, šifra and PIN, also in the name of a helper, such as `input_number.koda_vrata`. If you have posted a log from an earlier version somewhere public, check it for codes, and look through a new one before you post it.
