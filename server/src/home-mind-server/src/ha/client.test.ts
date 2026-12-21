@@ -571,6 +571,31 @@ describe("HomeAssistantClient and the Assist exposure list", () => {
   const wroteAutomation = () => calls.some((u) => u.includes("/api/config/automation/config/"));
 
   describe("reads", () => {
+    it("shows only exposed entities among the states a call changed", async () => {
+      const client = new HomeAssistantClient(baseConfig, exposing("light.kitchen_table"));
+      const changed = [
+        { entity_id: "light.kitchen_table", state: "on", attributes: {} },
+        { entity_id: "switch.hidden", state: "on", attributes: {} },
+      ];
+      const plain = global.fetch;
+      global.fetch = vi.fn(async (input: unknown, init?: RequestInit) =>
+        init?.method === "POST" && String(input).includes("/api/services/light/turn_on")
+          ? json(changed)
+          : plain(input as string, init)
+      ) as unknown as typeof fetch;
+      const result = await client.callServiceAsAssistant("light", "turn_on", "light.kitchen_table");
+      expect((result as { entity_id: string }[]).map((s) => s.entity_id)).toEqual(["light.kitchen_table"]);
+      global.fetch = vi.fn(async (input: unknown, init?: RequestInit) =>
+        init?.method === "POST" && String(input).includes("/api/services/light/turn_on")
+          ? json({ changed_states: changed, service_response: { ok: true } })
+          : plain(input as string, init)
+      ) as unknown as typeof fetch;
+      expect(await client.callServiceAsAssistant("light", "turn_on", "light.kitchen_table")).toEqual({
+        changed_states: [changed[0]],
+        service_response: { ok: true },
+      });
+    });
+
     it("search_entities returns only what the user exposed", async () => {
       const client = new HomeAssistantClient(baseConfig, exposing("light.kitchen_table"));
       const found = await client.searchEntities("kitchen");
@@ -1373,9 +1398,19 @@ describe("HomeAssistantClient and the Assist exposure list", () => {
       const client = new HomeAssistantClient(baseConfig, exposing("light.kitchen_table"));
       await create(client, [
         { variables: { trigger: "manual", platform: "phone" } },
-        { action: "notify.mobile_app_phone", data: { message: "Lights on", data: { actions: [{ action: "OPEN", title: "Open" }] } } },
+        { action: "notify.mobile_app_phone", data: { message: "Lights on", data: { tag: "lights", group: "home" } } },
       ]);
       expect(wroteAutomation()).toBe(true);
+    });
+
+    it("sends notifications without buttons, links or pictures", async () => {
+      const client = new HomeAssistantClient(baseConfig, exposing("light.kitchen_table"));
+      await expect(
+        create(client, [
+          { action: "notify.mobile_app_phone", data: { message: "Lights on", data: { actions: [{ action: "OPEN", title: "Open" }] } } },
+        ])
+      ).rejects.toThrow(/"actions" in a notification's "data" is not available/);
+      expect(wroteAutomation()).toBe(false);
     });
 
     it("does not fire events, use device steps or carry security codes", async () => {
