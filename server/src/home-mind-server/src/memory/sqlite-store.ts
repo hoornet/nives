@@ -80,6 +80,8 @@ export interface ReplacedFact {
   replacedAt: Date;
   /** What replaced it, while that is still there. */
   replacedBy?: string;
+  /** The id of that fact. */
+  replacedById?: string;
 }
 
 /** The memory the integration uses for the whole house, as it last said. */
@@ -270,14 +272,14 @@ export class SqliteMemoryStore implements IMemoryStore {
     }[];
     const byId = new Map(rows.map((row) => [row.id, row]));
     // Corrected more than once: name the fact in use now, at the end of the chain.
-    const current = (row: (typeof rows)[number]): string | undefined => {
+    const current = (row: (typeof rows)[number]): (typeof rows)[number] | undefined => {
       const seen = new Set<string>();
       let next = row.replaced_by;
       while (next !== null && !seen.has(next)) {
         seen.add(next);
         const step = byId.get(next);
         if (!step) return undefined;
-        if (step.replaced_at === null) return step.content;
+        if (step.replaced_at === null) return step;
         next = step.replaced_by;
       }
       return undefined;
@@ -293,7 +295,7 @@ export class SqliteMemoryStore implements IMemoryStore {
           content: row.content,
           category: row.category,
           replacedAt: new Date(row.replaced_at!),
-          ...(replacedBy === undefined ? {} : { replacedBy }),
+          ...(replacedBy === undefined ? {} : { replacedBy: replacedBy.content, replacedById: replacedBy.id }),
         };
       });
   }

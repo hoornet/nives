@@ -21,6 +21,9 @@ const TEXT = {
     replacedBy: (text) => `Now: ${text}`,
     replacedNothing: "No longer in use",
     putBack: "Put back",
+    previous: (text) => `Before: ${text}`,
+    putPrevious: "Put the earlier one back",
+    saving: "Saving…",
     deleteNow: "Delete now",
     notPutBack: "That one can't be put back: the same thing is already remembered, or it is gone.",
     failed: "That didn't work. Try again in a moment.",
@@ -64,6 +67,9 @@ const TEXT = {
     replacedBy: (text) => `Zdaj: ${text}`,
     replacedNothing: "Ni več v rabi",
     putBack: "Vrni",
+    previous: (text) => `Prej: ${text}`,
+    putPrevious: "Vrni prejšnje",
+    saving: "Shranjujem …",
     deleteNow: "Izbriši zdaj",
     notPutBack: "Tega ni mogoče vrniti: enako je že zapomnjeno ali pa ga ni več.",
     failed: "Ni uspelo. Poskusite čez trenutek.",
@@ -98,6 +104,12 @@ const MAX_LENGTH = 500;
 const openReplaced = new Set();
 // Set from the server's answer: someone who may look but not change anything.
 let readOnly = false;
+// A change is being saved. Saving can take a few seconds on slow disks, and a
+// second click meanwhile would send the change twice.
+let busy = false;
+// Buttons that appear where the pointer already is ignore clicks this long, so
+// the second click of a double-click doesn't answer a question just asked.
+const SETTLE_MS = 400;
 
 const $ = (id) => document.getElementById(id);
 
@@ -128,16 +140,30 @@ async function call(method, path, body) {
 
 /** Runs a change, then shows the memory as it is now. */
 async function act(method, path, body, refusedMessage) {
-  say("");
+  if (busy) return;
+  busy = true;
+  for (const button of $("content").querySelectorAll("button")) button.disabled = true;
+  say(t.saving);
   try {
     const response = await call(method, path, body);
+    say("");
     if (response.status === 409 && refusedMessage) say(refusedMessage);
     else if (response.status === 422) say(t.noSecrets);
-    else if (!response.ok) say(t.failed);
+    // Deleting something that is already gone did what was asked.
+    else if (!response.ok && !(method === "DELETE" && response.status === 404)) say(t.failed);
   } catch {
     say(t.failed);
   }
+  busy = false;
   await load();
+}
+
+/** A click handler that ignores clicks for a moment after it was made. */
+function settled(handler) {
+  const shownAt = performance.now();
+  return (event) => {
+    if (performance.now() - shownAt >= SETTLE_MS) handler(event);
+  };
 }
 
 function factRow(which, fact) {
@@ -145,12 +171,28 @@ function factRow(which, fact) {
   const row = el("li");
   const hidden = fact.content === null;
   const text = hidden ? t.hidden : fact.content;
+  const before = () => {
+    const previous = fact.previous;
+    if (!previous) return [];
+    const line = el("small", { text: t.previous(previous.content ?? t.hiddenShort) });
+    // One with a code in it can't be put back.
+    if (!readOnly && previous.content !== null) {
+      line.append(
+        el("button", {
+          type: "button",
+          text: t.putPrevious,
+          onclick: () => act("POST", `api/memories/${which}/replaced/${encodeURIComponent(previous.id)}/restore`, undefined, t.notPutBack),
+        })
+      );
+    }
+    return [line];
+  };
   const show = () => {
     const buttons = [];
     if (!hidden) buttons.push(el("button", { type: "button", text: t.correct, onclick: edit }));
     buttons.push(el("button", { type: "button", class: "danger", text: t.forget, onclick: ask }));
     row.replaceChildren(
-      el("span", { class: hidden ? "text muted" : "text", text }),
+      el("span", { class: hidden ? "text muted" : "text" }, [text, ...before()]),
       ...(readOnly ? [] : [el("span", { class: "buttons" }, buttons)])
     );
   };
@@ -179,8 +221,8 @@ function factRow(which, fact) {
     row.replaceChildren(
       el("span", { class: "text" }, [text, el("small", { text: t.forgetSure })]),
       el("span", { class: "buttons" }, [
-        el("button", { type: "button", class: "danger", text: t.yesForget, onclick: () => act("DELETE", base) }),
-        el("button", { type: "button", text: t.no, onclick: show }),
+        el("button", { type: "button", class: "danger", text: t.yesForget, onclick: settled(() => act("DELETE", base)) }),
+        el("button", { type: "button", text: t.no, onclick: settled(show) }),
       ])
     );
   };
@@ -250,8 +292,8 @@ function waitingSection(admin) {
     area.replaceChildren(
       el("p", { text: t.freshSure }),
       el("span", { class: "buttons" }, [
-        el("button", { type: "button", class: "danger", text: t.freshYes, onclick: () => act("POST", "api/start-fresh") }),
-        el("button", { type: "button", text: t.no, onclick: offer }),
+        el("button", { type: "button", class: "danger", text: t.freshYes, onclick: settled(() => act("POST", "api/start-fresh")) }),
+        el("button", { type: "button", text: t.no, onclick: settled(offer) }),
       ])
     );
   offer();
@@ -267,6 +309,8 @@ async function load() {
     state = await response.json();
   } catch {
     say(t.failed);
+    // Whatever is on the page can still be used.
+    for (const button of $("content").querySelectorAll("button")) button.disabled = false;
     return;
   }
   readOnly = Boolean(state.viewer.readOnly);

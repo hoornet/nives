@@ -34,6 +34,7 @@ li { display: flex; gap: 8px; align-items: center; padding: 8px 0; border-top: 1
 li:first-child { border-top: 0; }
 li .text { flex: 1 1 260px; overflow-wrap: anywhere; }
 li .text small { display: block; color: var(--muted); }
+li .text small button { font-size: 0.8rem; padding: 2px 8px; margin-left: 8px; }
 li input[type="text"] { flex: 1 1 260px; font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); }
 .buttons { display: flex; gap: 4px; flex-wrap: wrap; }
 button { font: inherit; font-size: 0.875rem; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: var(--accent); cursor: pointer; }

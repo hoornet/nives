@@ -116,13 +116,35 @@ describe("the memory page", () => {
       expect(household.facts.map((f: { content: string }) => f.content)).toEqual(["The garden gate has a keypad"]);
     });
 
+    it("offers the wording just before, after more than one correction", async () => {
+      const thirty = await learn("default", "Heating at 30 degrees");
+      const correct = async (id: string, content: string) =>
+        (await (
+          await fetch(`${url}/api/memories/household/facts/${id}`, {
+            method: "PUT",
+            headers: { ...JSON_PAGE, ...ANA },
+            body: JSON.stringify({ content }),
+          })
+        ).json()) as { id: string };
+      const forty = await correct(thirty!, "Heating at 40 degrees");
+      await correct(forty.id, "Heating at 50 degrees");
+      const [household] = (await state()).memories;
+      expect(household.facts).toEqual([
+        expect.objectContaining({ content: "Heating at 50 degrees", previous: { id: forty.id, content: "Heating at 40 degrees" } }),
+      ]);
+    });
+
     it("shows that a code was saved before, not what it is, and won't put one back", async () => {
       const code = await learn("default", "The alarm code is 4711");
       await learn("default", "The alarm is the Ajax one", [code!]);
       const older = await learn("default", "The door code is 2580");
       const [household] = (await state()).memories;
       expect(JSON.stringify(household)).not.toMatch(/4711|2580/);
-      expect(household.facts).toContainEqual({ id: older, content: null, category: "preference" });
+      expect(household.facts).toContainEqual({ id: older, content: null, category: "preference", previous: null });
+      // The fact that replaced a code says one was there before, not what it was.
+      expect(household.facts).toContainEqual(
+        expect.objectContaining({ content: "The alarm is the Ajax one", previous: { id: code, content: null } })
+      );
       expect(household.replaced).toEqual([
         expect.objectContaining({ id: code, content: null, replacedBy: { content: "The alarm is the Ajax one" } }),
       ]);
@@ -198,6 +220,8 @@ describe("the memory page", () => {
       let [household] = (await state()).memories;
       expect(household.facts.map((f: { content: string }) => f.content)).toEqual(["The dog is called Max"]);
       expect(household.replaced).toEqual([expect.objectContaining({ id: rex, replacedBy: { content: "The dog is called Max" } })]);
+      // The corrected fact shows what it said before, so that can be put back from there.
+      expect(household.facts[0].previous).toEqual({ id: rex, content: "The dog is called Rex" });
 
       const restore = await fetch(`${url}/api/memories/household/replaced/${rex}/restore`, {
         method: "POST",
@@ -207,6 +231,7 @@ describe("the memory page", () => {
       [household] = (await state()).memories;
       expect(household.facts.map((f: { content: string }) => f.content)).toEqual(["The dog is called Rex"]);
       const max = household.replaced[0].id;
+      expect(household.facts[0].previous).toEqual({ id: max, content: "The dog is called Max" });
 
       expect(
         (await fetch(`${url}/api/memories/household/replaced/${max}`, { method: "DELETE", headers: { ...PAGE, ...ANA } }))

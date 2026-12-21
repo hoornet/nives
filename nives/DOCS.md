@@ -271,8 +271,9 @@ or ask it to forget something.
 
 **The Nives page.** Nives has a page in Home Assistant's sidebar that everyone in
 the house can open. It lists what Nives remembers for the household, and anyone
-can correct a memory there or forget it. Memories replaced in the last 30 days
-are listed underneath, where you can put one back or delete it right away. A
+can correct a memory there or forget it. A corrected memory shows what it said
+before, with a button to put that back. Memories replaced in the last 30 days
+are listed underneath, where you can also put one back or delete it right away. A
 code, PIN or password an earlier version saved is shown as hidden, so you can
 forget it; like Nives itself, the page recognises these by how they are said. With
 **Shared memory** off, each person also sees the memories Nives keeps only for

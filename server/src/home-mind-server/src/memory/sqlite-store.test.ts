@@ -309,6 +309,7 @@ describe("SqliteMemoryStore", () => {
           category: "preference",
           replacedAt: expect.any(Date),
           replacedBy: "The dog is called Max",
+          replacedById: newId,
         },
       ]);
       expect(store.goneSince("default", 0)).toEqual(["The dog is called Rex"]);
