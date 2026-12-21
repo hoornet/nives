@@ -184,19 +184,21 @@ export class SqliteMemoryStore implements IMemoryStore {
     const now = new Date().toISOString();
     return this.db.transaction(() => {
       const owner = this.ownerOf(userId);
+      // A replacement that said what another fact already said is not linked to
+      // that one: putting the old one back or forgetting it must leave it alone.
       const hide = this.db.prepare(
-        `UPDATE facts SET replaced_by = @id, replaced_at = @now
+        `UPDATE facts SET replaced_by = @by, replaced_at = @now
          WHERE id = @old AND id <> @id AND owner = @owner AND replaced_at IS NULL`
       );
       return facts.map((fact) => {
-        const { id } = this.put(owner, {
+        const { id, isNew } = this.put(owner, {
           content: fact.content,
           category: fact.category,
           confidence: fact.confidence ?? DEFAULT_CONFIDENCE,
           source,
           createdAt: now,
         });
-        for (const old of fact.replaces ?? []) hide.run({ id, old, owner, now });
+        for (const old of fact.replaces ?? []) hide.run({ id, by: isNew ? id : null, old, owner, now });
         return id;
       });
     })();
@@ -311,14 +313,17 @@ export class SqliteMemoryStore implements IMemoryStore {
         this.db.prepare("UPDATE facts SET content = ?, confirmed_at = ? WHERE id = ?").run(content, now, factId);
         return { id: factId };
       }
-      const { id } = this.put(fact.owner, {
+      const { id, isNew } = this.put(fact.owner, {
         content,
         category: fact.category,
         confidence: fact.confidence,
         source: "typed",
         createdAt: now,
       });
-      this.db.prepare("UPDATE facts SET replaced_by = ?, replaced_at = ? WHERE id = ?").run(id, now, factId);
+      // Landed on a fact that was already there: not linked, as in addFacts.
+      this.db
+        .prepare("UPDATE facts SET replaced_by = ?, replaced_at = ? WHERE id = ?")
+        .run(isNew ? id : null, now, factId);
       return { id, gone: fact.content };
     })();
     if (result?.gone !== undefined) this.noteDeparture({ userId, content: result.gone });
@@ -335,11 +340,11 @@ export class SqliteMemoryStore implements IMemoryStore {
     const result = this.db.transaction(() => {
       const fact = this.db
         .prepare(
-          `SELECT f.owner, f.key, f.replaced_by, f.replaced_at FROM facts f JOIN owners o ON o.id = f.owner
+          `SELECT f.owner, f.key, f.replaced_by FROM facts f JOIN owners o ON o.id = f.owner
            WHERE o.user_id = ? AND f.id = ? AND f.replaced_at >= ?`
         )
         .get(userId, factId, expiryCutoff()) as
-        | { owner: number; key: string; replaced_by: string | null; replaced_at: string }
+        | { owner: number; key: string; replaced_by: string | null }
         | undefined;
       if (!fact) return null;
       const same = this.db
@@ -348,15 +353,15 @@ export class SqliteMemoryStore implements IMemoryStore {
       if (same) return null;
       // Corrected more than once: the last one in the chain is the one shown now.
       const step = this.db.prepare(
-        "SELECT id, content, created_at, replaced_by, replaced_at FROM facts WHERE id = ? AND owner = ?"
+        "SELECT id, content, replaced_by, replaced_at FROM facts WHERE id = ? AND owner = ?"
       );
       const seen = new Set<string>();
       let next = fact.replaced_by;
-      let current: { id: string; content: string; created_at: string } | undefined;
+      let current: { id: string; content: string } | undefined;
       while (next !== null && !seen.has(next)) {
         seen.add(next);
         const row = step.get(next, fact.owner) as
-          | { id: string; content: string; created_at: string; replaced_by: string | null; replaced_at: string | null }
+          | { id: string; content: string; replaced_by: string | null; replaced_at: string | null }
           | undefined;
         if (!row) break;
         if (row.replaced_at === null) {
@@ -365,8 +370,7 @@ export class SqliteMemoryStore implements IMemoryStore {
         }
         next = row.replaced_by;
       }
-      // A correction can land on a fact that was already there on its own; that one stays.
-      if (current && current.created_at >= fact.replaced_at) {
+      if (current) {
         this.db
           .prepare("UPDATE facts SET replaced_by = ?, replaced_at = ? WHERE id = ?")
           .run(factId, now, current.id);
@@ -374,7 +378,7 @@ export class SqliteMemoryStore implements IMemoryStore {
       this.db
         .prepare("UPDATE facts SET replaced_by = NULL, replaced_at = NULL, confirmed_at = ? WHERE id = ?")
         .run(now, factId);
-      return { gone: current && current.created_at >= fact.replaced_at ? current.content : undefined };
+      return { gone: current?.content };
     })();
     if (!result) return false;
     if (result.gone !== undefined) this.noteDeparture({ userId, content: result.gone });

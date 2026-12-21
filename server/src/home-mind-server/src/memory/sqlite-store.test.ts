@@ -324,9 +324,11 @@ describe("SqliteMemoryStore", () => {
     it("folds a correction into a fact that already says it", async () => {
       const rex = await learn("default", "The dog is called Rex");
       const max = await learn("default", "The dog is called Max");
-      vi.useFakeTimers({ now: Date.now() + 1000 });
       expect(await store.correctFact("default", rex!, "the dog is called max")).toBe(max);
       expect(await contents("default")).toEqual(["The dog is called Max"]);
+      expect(await store.getReplaced("default")).toEqual([
+        expect.not.objectContaining({ replacedBy: expect.anything() }),
+      ]);
 
       // Undoing it brings Rex back and leaves Max alone: Max was there on its own.
       expect(await store.restoreFact("default", rex!)).toBe(true);
@@ -341,9 +343,7 @@ describe("SqliteMemoryStore", () => {
 
     it("leaves a fact alone that a learned correction landed on", async () => {
       const twenty = await learn("default", "Heating at 20 degrees");
-      vi.useFakeTimers({ now: Date.now() + 1000 });
       const a = await learn("default", "Heating at 22 degrees");
-      vi.setSystemTime(Date.now() + 1000);
       expect(await learn("default", "Heating at 20 degrees", [a!])).toBe(twenty);
       expect(await store.restoreFact("default", a!)).toBe(true);
       expect(await contents("default")).toEqual(["Heating at 20 degrees", "Heating at 22 degrees"]);
@@ -377,6 +377,22 @@ describe("SqliteMemoryStore", () => {
       expect(await store.deleteFact("default", a!)).toBe(true);
       expect(await store.getReplaced("default")).toEqual([]);
       expect(stored()).toEqual([]);
+    });
+
+    it("goes back and forth between a correction and what it replaced", async () => {
+      const id = await learn("default", "Heating at 22 degrees");
+      const twenty = await store.correctFact("default", id!, "Heating at 20 degrees");
+      expect(await store.restoreFact("default", id!)).toBe(true);
+      expect(await contents("default")).toEqual(["Heating at 22 degrees"]);
+      expect(await store.restoreFact("default", twenty!)).toBe(true);
+      expect(await contents("default")).toEqual(["Heating at 20 degrees"]);
+
+      const a = await learn("default", "Lights at 30 percent");
+      const b = await learn("default", "Lights at 40 percent", [a!]);
+      const c = await learn("default", "Lights at 50 percent", [b!]);
+      expect(await store.restoreFact("default", a!)).toBe(true);
+      expect(await store.restoreFact("default", c!)).toBe(true);
+      expect((await contents("default")).filter((f) => f.startsWith("Lights"))).toEqual(["Lights at 50 percent"]);
     });
 
     it("does not put a fact back twice", async () => {
