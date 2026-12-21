@@ -290,7 +290,7 @@ export async function handleToolCall(
               `${summary.buckets.length} × ${summary.bucket_minutes}min ${summary.kind} buckets`
           );
         }
-        result = summary;
+        result = forAssistant(summary);
         break;
       }
 

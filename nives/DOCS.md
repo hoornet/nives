@@ -264,9 +264,10 @@ or ask it to forget something.
   forget something. With **Shared memory** off, people signed in to Home
   Assistant each get a memory of their own, but satellites still use the
   household's.
-- **Nives never saves door, alarm or Wi-Fi codes, PINs or passwords to its memory**, also when
-  you ask it to; error codes are remembered as usual. If you told an earlier
-  version one, ask Nives what it remembers and have it forget it.
+- **Nives doesn't save door, alarm or Wi-Fi codes, PINs or passwords to its
+  memory**, also when you ask it to; error codes are remembered as usual. It
+  recognises them by how they are said, so if one ever slips through, or you
+  told an earlier version one, ask Nives what it remembers and have it forget it.
 
 **Upgrading from 2.12 or earlier.** Nives moves your memories to its new
 database the first time the new version starts, usually within seconds. The old
