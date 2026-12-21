@@ -100,6 +100,18 @@ describe("the memory page", () => {
       expect(shown.viewer).toEqual({ name: "Ana", admin: false });
     });
 
+    it("won't turn a memory into a code", async () => {
+      const gate = await learn("default", "The garden gate has a keypad");
+      const put = await fetch(`${url}/api/memories/household/facts/${gate}`, {
+        method: "PUT",
+        headers: { ...JSON_PAGE, ...ANA },
+        body: JSON.stringify({ content: "The garden gate code is 2580" }),
+      });
+      expect(put.status).toBe(422);
+      const [household] = (await state()).memories;
+      expect(household.facts.map((f: { content: string }) => f.content)).toEqual(["The garden gate has a keypad"]);
+    });
+
     it("corrects, forgets, puts back and deletes household facts", async () => {
       const rex = await learn("default", "The dog is called Rex");
       const put = await fetch(`${url}/api/memories/household/facts/${rex}`, {

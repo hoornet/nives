@@ -24,6 +24,7 @@ const TEXT = {
     deleteNow: "Delete now",
     notPutBack: "That one can't be put back: the same thing is already remembered, or it is gone.",
     failed: "That didn't work. Try again in a moment.",
+    noSecrets: "Nives doesn't keep door, alarm or Wi-Fi codes, PINs or passwords. Write it without the code.",
     noHousehold:
       "Nives hasn't heard from Home Assistant yet. This fills in once Home Assistant has loaded the Nives integration.",
     waiting:
@@ -64,6 +65,7 @@ const TEXT = {
     deleteNow: "Izbriši zdaj",
     notPutBack: "Tega ni mogoče vrniti: enako je že zapomnjeno ali pa ga ni več.",
     failed: "Ni uspelo. Poskusite čez trenutek.",
+    noSecrets: "Nives ne hrani kod za vrata, alarm ali Wi-Fi, PIN-ov in gesel. Napišite brez kode.",
     noHousehold:
       "Home Assistant še ni naložil integracije Nives. Prikaz se napolni, ko jo naloži.",
     waiting: "Prejšnji spomini še niso preneseni v novi spomin. Nives poskusi znova vsakih 10 minut.",
@@ -124,6 +126,7 @@ async function act(method, path, body, refusedMessage) {
   try {
     const response = await call(method, path, body);
     if (response.status === 409 && refusedMessage) say(refusedMessage);
+    else if (response.status === 422) say(t.noSecrets);
     else if (!response.ok) say(t.failed);
   } catch {
     say(t.failed);

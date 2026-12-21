@@ -18,6 +18,7 @@ import express, { type Express, type NextFunction, type Request, type Response }
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { mountJsonBody } from "../api/json-body.js";
+import { givesSecret } from "../llm/log-input.js";
 import type { SqliteMemoryStore } from "../memory/sqlite-store.js";
 import type { Fact } from "../memory/types.js";
 import { fromSupervisor, viewerOf, type Viewer } from "./identity.js";
@@ -182,6 +183,11 @@ export function createPageApp({ memory, trusted, startFresh, anyAddress = false 
       const parsed = ContentSchema.safeParse(req.body);
       if (!parsed.success) {
         res.status(400).json({ error: "invalid" });
+        return;
+      }
+      // The same promise as in conversation: no door, alarm or Wi-Fi codes, PINs or passwords.
+      if (givesSecret(parsed.data.content)) {
+        res.status(422).json({ error: "secret" });
         return;
       }
       const id = await memory.correctFact(owner, req.params.id as string, parsed.data.content);

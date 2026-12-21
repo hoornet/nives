@@ -2,7 +2,7 @@
 
 ## 2.14.0
 
-- **A page that shows what Nives remembers.** Nives now has a page in Home Assistant's sidebar, for everyone in the house. Read through what it remembers, correct a memory that isn't right, or forget one.
+- **A page that shows what Nives remembers.** Nives now has a page in Home Assistant's sidebar, for everyone in the house. Read through what it remembers, correct a memory that isn't right, or forget one. As in conversation, a correction can't turn a memory into a door, alarm or Wi-Fi code, PIN or password.
 - **Changed your mind about a correction?** Memories replaced in the last 30 days are listed on the page too, so you can put one back or delete it right away.
 - With Shared memory off, each person also sees the memories Nives keeps only for them, and nobody sees anyone else's.
 - If your memories from an earlier version can't be moved, an administrator can start with an empty memory from the page.
