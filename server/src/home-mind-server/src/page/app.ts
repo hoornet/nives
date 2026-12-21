@@ -92,18 +92,23 @@ export function createPageApp({ memory, trusted, startFresh, anyAddress = false 
   });
 
   app.get(Object.keys(assets), (req, res) => {
+    // Express also routes "/APP.JS" and "/app.js/" here.
     const asset = assets[req.path];
+    if (!asset) {
+      res.status(404).end();
+      return;
+    }
     res.type(asset.type).send(asset.body);
   });
 
   // Who is asking, for everything under /api.
   app.use("/api", async (req: PageRequest, res, next) => {
     try {
-      req.viewer = viewerOf(req.headers, await trusted());
+      req.viewer = viewerOf(req.headersDistinct, await trusted());
     } catch {
-      req.viewer = { admin: false };
+      req.viewer = { admin: false, readOnly: true };
     }
-    if (req.method !== "GET" && req.get("x-nives-page") !== "1") {
+    if (req.method !== "GET" && (req.get("x-nives-page") !== "1" || req.viewer.readOnly)) {
       res.status(403).json({ error: "forbidden" });
       return;
     }
@@ -124,12 +129,15 @@ export function createPageApp({ memory, trusted, startFresh, anyAddress = false 
     return null;
   };
 
-  const shown = (fact: Fact) => ({ id: fact.id, content: fact.content, category: fact.category });
+  // A code, PIN or password saved before Nives stopped saving them: the page is
+  // open to every Home Assistant user, so it shows that one is there, not what it says.
+  const visible = (content: string): string | null => (givesSecret(content) ? null : content);
+  const shown = (fact: Fact) => ({ id: fact.id, content: visible(fact.content), category: fact.category });
 
   app.get("/api/state", async (req: PageRequest, res) => {
     const viewer = req.viewer!;
     const base = {
-      viewer: { name: viewer.name ?? null, admin: viewer.admin },
+      viewer: { name: viewer.name ?? null, admin: viewer.admin, readOnly: viewer.readOnly },
       household: memory.household() !== null,
     };
     if (memory.importPending) {
@@ -148,10 +156,10 @@ export function createPageApp({ memory, trusted, startFresh, anyAddress = false 
         facts: facts.map(shown),
         replaced: replaced.map((r) => ({
           id: r.id,
-          content: r.content,
+          content: visible(r.content),
           category: r.category,
           replacedAt: r.replacedAt.toISOString(),
-          replacedBy: r.replacedBy ?? null,
+          replacedBy: r.replacedBy === undefined ? null : { content: visible(r.replacedBy) },
         })),
       });
     }
@@ -208,7 +216,14 @@ export function createPageApp({ memory, trusted, startFresh, anyAddress = false 
   app.post(
     "/api/memories/:which/replaced/:id/restore",
     change(async (owner, req, res) => {
-      const restored = await memory.restoreFact(owner, req.params.id as string);
+      const id = req.params.id as string;
+      // Delete one of those, but don't bring it back.
+      const target = (await memory.getReplaced(owner)).find((r) => r.id === id);
+      if (target && givesSecret(target.content)) {
+        res.status(422).json({ error: "secret" });
+        return;
+      }
+      const restored = await memory.restoreFact(owner, id);
       res.status(restored ? 200 : 409).json(restored ? { restored: true } : { error: "not restored" });
     })
   );

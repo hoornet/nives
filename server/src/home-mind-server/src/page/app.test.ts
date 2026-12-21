@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Server } from "node:http";
+import { request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,8 +11,10 @@ import type { IChatEngine } from "../llm/interface.js";
 import { createPageApp, type PageOptions } from "./app.js";
 import { atLeast, fromSupervisor, supervisorCheck, viewerOf } from "./identity.js";
 
-const ANA = { "x-remote-user-id": "ana-id", "x-remote-user-display-name": "Ana", "x-remote-user-groups": "system-users" };
-const BOSS = { "x-remote-user-id": "boss-id", "x-remote-user-name": "boss", "x-remote-user-groups": "system-admin,system-users" };
+const ANA_ID = "a0".repeat(16);
+const BOSS_ID = "b0".repeat(16);
+const ANA = { "x-remote-user-id": ANA_ID, "x-remote-user-display-name": "Ana", "x-remote-user-groups": "system-users" };
+const BOSS = { "x-remote-user-id": BOSS_ID, "x-remote-user-name": "boss", "x-remote-user-groups": "system-admin,system-users" };
 const PAGE = { "X-Nives-Page": "1" };
 const JSON_PAGE = { ...PAGE, "Content-Type": "application/json" };
 
@@ -62,6 +64,8 @@ describe("the memory page", () => {
     expect(await response.text()).toContain('src="app.js"');
     expect((await fetch(`${url}/app.js`)).headers.get("content-type")).toContain("javascript");
     expect((await fetch(`${url}/api/memory/default`)).status).toBe(404);
+    expect((await fetch(`${url}/APP.JS`)).status).toBe(404);
+    expect((await fetch(`${url}/app.js/`)).status).toBe(404);
   });
 
   it("waits for the integration to say which memory is the household's", async () => {
@@ -89,7 +93,7 @@ describe("the memory page", () => {
 
     it("shows everyone the household memory, and nobody anyone else's", async () => {
       await learn("default", "The dog is called Rex");
-      await learn("ana-id", "Ana's own note");
+      await learn(ANA_ID, "Ana's own note");
       await learn("someone-else", "Not for Ana");
       const shown = await state();
       expect(shown.memories).toEqual([
@@ -97,7 +101,7 @@ describe("the memory page", () => {
       ]);
       expect(JSON.stringify(shown)).not.toContain("Not for Ana");
       expect(JSON.stringify(shown)).not.toContain("Ana's own note");
-      expect(shown.viewer).toEqual({ name: "Ana", admin: false });
+      expect(shown.viewer).toEqual({ name: "Ana", admin: false, readOnly: false });
     });
 
     it("won't turn a memory into a code", async () => {
@@ -112,6 +116,66 @@ describe("the memory page", () => {
       expect(household.facts.map((f: { content: string }) => f.content)).toEqual(["The garden gate has a keypad"]);
     });
 
+    it("shows that a code was saved before, not what it is, and won't put one back", async () => {
+      const code = await learn("default", "The alarm code is 4711");
+      await learn("default", "The alarm is the Ajax one", [code!]);
+      const older = await learn("default", "The door code is 2580");
+      const [household] = (await state()).memories;
+      expect(JSON.stringify(household)).not.toMatch(/4711|2580/);
+      expect(household.facts).toContainEqual({ id: older, content: null, category: "preference" });
+      expect(household.replaced).toEqual([
+        expect.objectContaining({ id: code, content: null, replacedBy: { content: "The alarm is the Ajax one" } }),
+      ]);
+
+      const restore = await fetch(`${url}/api/memories/household/replaced/${code}/restore`, {
+        method: "POST",
+        headers: { ...PAGE, ...ANA },
+      });
+      expect(restore.status).toBe(422);
+      const remove = await fetch(`${url}/api/memories/household/replaced/${code}`, {
+        method: "DELETE",
+        headers: { ...PAGE, ...ANA },
+      });
+      expect(remove.status).toBe(200);
+      const forget = await fetch(`${url}/api/memories/household/facts/${older}`, {
+        method: "DELETE",
+        headers: { ...PAGE, ...ANA },
+      });
+      expect(forget.status).toBe(200);
+      expect(await memory.getFacts("default")).toEqual([expect.objectContaining({ content: "The alarm is the Ajax one" })]);
+    });
+
+    it("lets a read-only user look but not change anything", async () => {
+      const rex = await learn("default", "The dog is called Rex");
+      const reader = { ...ANA, "x-remote-user-groups": "system-read-only" };
+      expect((await state(reader)).viewer.readOnly).toBe(true);
+      const response = await fetch(`${url}/api/memories/household/facts/${rex}`, {
+        method: "DELETE",
+        headers: { ...PAGE, ...reader },
+      });
+      expect(response.status).toBe(403);
+      expect(await memory.getFacts("default")).toHaveLength(1);
+    });
+
+    it("doesn't make an administrator of someone whose groups header came twice", async () => {
+      memory.importPending = true;
+      const status = await new Promise<number>((resolve, reject) => {
+        const req = request(`${url}/api/start-fresh`, {
+          method: "POST",
+          headers: { ...PAGE, ...ANA, "x-remote-user-groups": ["system-admin", "system-users"] },
+        });
+        req.on("response", (res) => {
+          res.resume();
+          resolve(res.statusCode!);
+        });
+        req.on("error", reject);
+        req.end();
+      });
+      memory.importPending = false;
+      expect(status).toBe(403);
+      expect(startFresh).not.toHaveBeenCalled();
+    });
+
     it("corrects, forgets, puts back and deletes household facts", async () => {
       const rex = await learn("default", "The dog is called Rex");
       const put = await fetch(`${url}/api/memories/household/facts/${rex}`, {
@@ -122,7 +186,7 @@ describe("the memory page", () => {
       expect(put.status).toBe(200);
       let [household] = (await state()).memories;
       expect(household.facts.map((f: { content: string }) => f.content)).toEqual(["The dog is called Max"]);
-      expect(household.replaced).toEqual([expect.objectContaining({ id: rex, replacedBy: "The dog is called Max" })]);
+      expect(household.replaced).toEqual([expect.objectContaining({ id: rex, replacedBy: { content: "The dog is called Max" } })]);
 
       const restore = await fetch(`${url}/api/memories/household/replaced/${rex}/restore`, {
         method: "POST",
@@ -167,13 +231,13 @@ describe("the memory page", () => {
     });
 
     it("has no personal memory to show or change while memory is shared", async () => {
-      const own = await learn("ana-id", "Ana's own note");
+      const own = await learn(ANA_ID, "Ana's own note");
       const response = await fetch(`${url}/api/memories/mine/facts/${own}`, {
         method: "DELETE",
         headers: { ...PAGE, ...ANA },
       });
       expect(response.status).toBe(404);
-      expect(await memory.getFacts("ana-id")).toHaveLength(1);
+      expect(await memory.getFacts(ANA_ID)).toHaveLength(1);
     });
 
     it("can't reach another memory's fact through the household's", async () => {
@@ -192,8 +256,8 @@ describe("the memory page", () => {
 
     it("shows each person their own memory beside the household's", async () => {
       await learn("default", "The dog is called Rex");
-      await learn("ana-id", "Ana's own note");
-      await learn("boss-id", "The boss's own note");
+      await learn(ANA_ID, "Ana's own note");
+      await learn(BOSS_ID, "The boss's own note");
       const forAna = await state(ANA);
       expect(forAna.memories.map((m: { which: string }) => m.which)).toEqual(["household", "mine"]);
       expect(JSON.stringify(forAna)).toContain("Ana's own note");
@@ -202,7 +266,7 @@ describe("the memory page", () => {
     });
 
     it("lets nobody change another person's facts", async () => {
-      const own = await learn("ana-id", "Ana's own note");
+      const own = await learn(ANA_ID, "Ana's own note");
       const byBoss = await fetch(`${url}/api/memories/mine/facts/${own}`, {
         method: "DELETE",
         headers: { ...PAGE, ...BOSS },
@@ -213,12 +277,12 @@ describe("the memory page", () => {
     });
 
     it("shows only the household memory when nobody is named or the Supervisor can't be trusted", async () => {
-      await learn("ana-id", "Ana's own note");
+      await learn(ANA_ID, "Ana's own note");
       expect((await state({})).memories.map((m: { which: string }) => m.which)).toEqual(["household"]);
       await serve({ trusted: async () => false });
       const shown = await state(ANA);
       expect(shown.memories.map((m: { which: string }) => m.which)).toEqual(["household"]);
-      expect(shown.viewer).toEqual({ name: null, admin: false });
+      expect(shown.viewer).toEqual({ name: null, admin: false, readOnly: false });
     });
   });
 
@@ -283,11 +347,25 @@ describe("who opened the page", () => {
   });
 
   it("reads the user and whether they are an administrator", () => {
-    expect(viewerOf(BOSS, true)).toEqual({ userId: "boss-id", name: "boss", admin: true });
-    expect(viewerOf(ANA, true)).toEqual({ userId: "ana-id", name: "Ana", admin: false });
-    expect(viewerOf({ "x-remote-user-groups": "system-admin" }, true)).toEqual({ admin: false });
-    expect(viewerOf(BOSS, false)).toEqual({ admin: false });
-    expect(viewerOf({ ...BOSS, "x-remote-user-groups": "system-adminx" }, true).admin).toBe(false);
+    const once = (headers: Record<string, string>) =>
+      Object.fromEntries(Object.entries(headers).map(([k, v]) => [k, [v]]));
+    expect(viewerOf(once(BOSS), true)).toEqual({ userId: BOSS_ID, name: "boss", admin: true, readOnly: false });
+    expect(viewerOf(once(ANA), true)).toEqual({ userId: ANA_ID, name: "Ana", admin: false, readOnly: false });
+    expect(viewerOf(once({ "x-remote-user-groups": "system-admin" }), true)).toEqual({ admin: false, readOnly: true });
+    expect(viewerOf(once(BOSS), false)).toEqual({ admin: false, readOnly: false });
+    expect(viewerOf(once({ ...BOSS, "x-remote-user-groups": "system-adminx" }), true).admin).toBe(false);
+  });
+
+  it("trusts no header that came twice, and no id that isn't Home Assistant's", () => {
+    const ana = Object.fromEntries(Object.entries(ANA).map(([k, v]) => [k, [v]]));
+    const twiceGroups = { ...ana, "x-remote-user-groups": ["system-admin", "system-users"] };
+    expect(viewerOf(twiceGroups, true)).toMatchObject({ admin: false, readOnly: true });
+    expect(viewerOf({ ...ana, "x-remote-user-id": [BOSS_ID, ANA_ID] }, true)).toEqual({ admin: false, readOnly: true });
+    expect(viewerOf({ ...ana, "x-remote-user-id": ["../default"] }, true)).toEqual({ admin: false, readOnly: true });
+    expect(viewerOf({ ...ana, "x-remote-user-groups": ["system-read-only"] }, true)).toMatchObject({
+      userId: ANA_ID,
+      readOnly: true,
+    });
   });
 
   it("compares Supervisor versions", () => {

@@ -10,8 +10,6 @@
  * With an older one the page shows only what everyone in the house may see.
  */
 
-import type { IncomingHttpHeaders } from "node:http";
-
 /** The address ingress requests come from on Home Assistant's internal network. */
 export const SUPERVISOR_ADDRESS = "172.30.32.2";
 
@@ -26,7 +24,15 @@ export interface Viewer {
   userId?: string;
   name?: string;
   admin: boolean;
+  /** May look but not change anything: a read-only user, or headers that don't add up. */
+  readOnly: boolean;
 }
+
+/** Headers as Node keeps them apart (`req.headersDistinct`), so a repeated one shows. */
+export type DistinctHeaders = NodeJS.Dict<string[]>;
+
+/** Home Assistant's user ids. */
+const USER_ID = /^[0-9a-f]{32}$/;
 
 export function fromSupervisor(remoteAddress: string | undefined): boolean {
   return remoteAddress === SUPERVISOR_ADDRESS || remoteAddress === `::ffff:${SUPERVISOR_ADDRESS}`;
@@ -44,21 +50,31 @@ export function atLeast(version: string, minimum: string): boolean {
   return true;
 }
 
-function header(headers: IncomingHttpHeaders, name: string): string | undefined {
-  const value = headers[name];
-  const text = Array.isArray(value) ? undefined : value?.trim();
+/** A header sent exactly once; a repeated one can't be told apart from a forged one. */
+function header(headers: DistinctHeaders, name: string): string | undefined {
+  const values = headers[name];
+  if (values?.length !== 1) return undefined;
+  const text = values[0].trim();
   return text ? text : undefined;
 }
 
-export function viewerOf(headers: IncomingHttpHeaders, trusted: boolean): Viewer {
-  if (!trusted) return { admin: false };
+/**
+ * Who is looking. Without a Supervisor that can be trusted nobody is anybody,
+ * and everyone may change the household memory, as with Home Assistant's own
+ * assistant. With one, only an administrator or an ordinary user may change
+ * anything, and anything unexpected in the headers leaves the page read-only.
+ */
+export function viewerOf(headers: DistinctHeaders, trusted: boolean): Viewer {
+  if (!trusted) return { admin: false, readOnly: false };
   const userId = header(headers, "x-remote-user-id");
-  if (!userId) return { admin: false };
+  if (!userId || !USER_ID.test(userId)) return { admin: false, readOnly: true };
   const groups = (header(headers, "x-remote-user-groups") ?? "").split(",").map((g) => g.trim());
+  const admin = groups.includes("system-admin");
   return {
     userId,
     name: header(headers, "x-remote-user-display-name") ?? header(headers, "x-remote-user-name"),
-    admin: groups.includes("system-admin"),
+    admin,
+    readOnly: !admin && !groups.includes("system-users"),
   };
 }
 

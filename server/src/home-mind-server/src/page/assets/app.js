@@ -25,6 +25,8 @@ const TEXT = {
     notPutBack: "That one can't be put back: the same thing is already remembered, or it is gone.",
     failed: "That didn't work. Try again in a moment.",
     noSecrets: "Nives doesn't keep door, alarm or Wi-Fi codes, PINs or passwords. Write it without the code.",
+    hidden: "Hidden here: a code, PIN or password. Nives no longer keeps these.",
+    hiddenShort: "a code, hidden here",
     noHousehold:
       "Nives hasn't heard from Home Assistant yet. This fills in once Home Assistant has loaded the Nives integration.",
     waiting:
@@ -66,6 +68,8 @@ const TEXT = {
     notPutBack: "Tega ni mogoče vrniti: enako je že zapomnjeno ali pa ga ni več.",
     failed: "Ni uspelo. Poskusite čez trenutek.",
     noSecrets: "Nives ne hrani kod za vrata, alarm ali Wi-Fi, PIN-ov in gesel. Napišite brez kode.",
+    hidden: "Tukaj skrito: koda, PIN ali geslo. Nives tega ne hrani več.",
+    hiddenShort: "koda, tukaj skrita",
     noHousehold:
       "Home Assistant še ni naložil integracije Nives. Prikaz se napolni, ko jo naloži.",
     waiting: "Prejšnji spomini še niso preneseni v novi spomin. Nives poskusi znova vsakih 10 minut.",
@@ -92,6 +96,8 @@ const CATEGORY_ORDER = ["identity", "preference", "device", "pattern", "baseline
 const MAX_LENGTH = 500;
 // Which "Replaced" lists are open, so they stay open while the page redraws.
 const openReplaced = new Set();
+// Set from the server's answer: someone who may look but not change anything.
+let readOnly = false;
 
 const $ = (id) => document.getElementById(id);
 
@@ -137,13 +143,15 @@ async function act(method, path, body, refusedMessage) {
 function factRow(which, fact) {
   const base = `api/memories/${which}/facts/${encodeURIComponent(fact.id)}`;
   const row = el("li");
+  const hidden = fact.content === null;
+  const text = hidden ? t.hidden : fact.content;
   const show = () => {
+    const buttons = [];
+    if (!hidden) buttons.push(el("button", { type: "button", text: t.correct, onclick: edit }));
+    buttons.push(el("button", { type: "button", class: "danger", text: t.forget, onclick: ask }));
     row.replaceChildren(
-      el("span", { class: "text", text: fact.content }),
-      el("span", { class: "buttons" }, [
-        el("button", { type: "button", text: t.correct, onclick: edit }),
-        el("button", { type: "button", class: "danger", text: t.forget, onclick: ask }),
-      ])
+      el("span", { class: hidden ? "text muted" : "text", text }),
+      ...(readOnly ? [] : [el("span", { class: "buttons" }, buttons)])
     );
   };
   const edit = () => {
@@ -169,7 +177,7 @@ function factRow(which, fact) {
   };
   const ask = () => {
     row.replaceChildren(
-      el("span", { class: "text" }, [fact.content, el("small", { text: t.forgetSure })]),
+      el("span", { class: "text" }, [text, el("small", { text: t.forgetSure })]),
       el("span", { class: "buttons" }, [
         el("button", { type: "button", class: "danger", text: t.yesForget, onclick: () => act("DELETE", base) }),
         el("button", { type: "button", text: t.no, onclick: show }),
@@ -182,19 +190,22 @@ function factRow(which, fact) {
 
 function replacedRow(which, fact) {
   const base = `api/memories/${which}/replaced/${encodeURIComponent(fact.id)}`;
-  return el("li", {}, [
-    el("span", { class: "text" }, [
-      fact.content,
-      el("small", { text: fact.replacedBy === null ? t.replacedNothing : t.replacedBy(fact.replacedBy) }),
-    ]),
-    el("span", { class: "buttons" }, [
+  const hidden = fact.content === null;
+  const now = fact.replacedBy === null ? t.replacedNothing : t.replacedBy(fact.replacedBy.content ?? t.hiddenShort);
+  const buttons = [];
+  if (!hidden) {
+    buttons.push(
       el("button", {
         type: "button",
         text: t.putBack,
         onclick: () => act("POST", `${base}/restore`, undefined, t.notPutBack),
-      }),
-      el("button", { type: "button", class: "danger", text: t.deleteNow, onclick: () => act("DELETE", base) }),
-    ]),
+      })
+    );
+  }
+  buttons.push(el("button", { type: "button", class: "danger", text: t.deleteNow, onclick: () => act("DELETE", base) }));
+  return el("li", {}, [
+    el("span", { class: hidden ? "text muted" : "text" }, [hidden ? t.hidden : fact.content, el("small", { text: now })]),
+    ...(readOnly ? [] : [el("span", { class: "buttons" }, buttons)]),
   ]);
 }
 
@@ -258,6 +269,7 @@ async function load() {
     say(t.failed);
     return;
   }
+  readOnly = Boolean(state.viewer.readOnly);
   const content = $("content");
   if (state.waiting) content.replaceChildren(waitingSection(state.viewer.admin));
   else if (!state.household) content.replaceChildren(el("p", { class: "muted", text: t.noHousehold }));
