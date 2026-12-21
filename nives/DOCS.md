@@ -274,8 +274,10 @@ the house can open. It lists what Nives remembers for the household, and anyone
 can correct a memory there or forget it. Memories replaced in the last 30 days
 are listed underneath, where you can put one back or delete it right away. With
 **Shared memory** off, each person also sees the memories Nives keeps only for
-them, and nobody else's. The add-on puts the page in the sidebar once; if you
-don't see it, open the add-on and turn on **Show in sidebar**.
+them, and nobody else's. That part needs Home Assistant's Supervisor 2026.10.4 or
+newer, which tells the page who is looking; with an older one, the page shows
+the household's memories only. The add-on puts the page in the sidebar once; if
+you don't see it, open the add-on and turn on **Show in sidebar**.
 
 **Upgrading from 2.12 or earlier.** Nives moves your memories to its new
 database the first time the new version starts, usually within seconds. The old

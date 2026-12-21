@@ -324,8 +324,30 @@ describe("SqliteMemoryStore", () => {
     it("folds a correction into a fact that already says it", async () => {
       const rex = await learn("default", "The dog is called Rex");
       const max = await learn("default", "The dog is called Max");
+      vi.useFakeTimers({ now: Date.now() + 1000 });
       expect(await store.correctFact("default", rex!, "the dog is called max")).toBe(max);
       expect(await contents("default")).toEqual(["The dog is called Max"]);
+
+      // Undoing it brings Rex back and leaves Max alone: Max was there on its own.
+      expect(await store.restoreFact("default", rex!)).toBe(true);
+      expect(await contents("default")).toEqual(["The dog is called Rex", "The dog is called Max"]);
+      expect(await store.getReplaced("default")).toEqual([]);
+
+      // Forgetting Rex now takes nothing else with it.
+      expect(await store.deleteFact("default", rex!)).toBe(true);
+      expect(await contents("default")).toEqual(["The dog is called Max"]);
+      expect(stored()).toEqual(["The dog is called Max"]);
+    });
+
+    it("leaves a fact alone that a learned correction landed on", async () => {
+      const twenty = await learn("default", "Heating at 20 degrees");
+      vi.useFakeTimers({ now: Date.now() + 1000 });
+      const a = await learn("default", "Heating at 22 degrees");
+      vi.setSystemTime(Date.now() + 1000);
+      expect(await learn("default", "Heating at 20 degrees", [a!])).toBe(twenty);
+      expect(await store.restoreFact("default", a!)).toBe(true);
+      expect(await contents("default")).toEqual(["Heating at 20 degrees", "Heating at 22 degrees"]);
+      expect(store.goneSince("default", 0)).toEqual([]);
     });
 
     it("only touches the facts of the user it is asked for", async () => {
@@ -365,7 +387,7 @@ describe("SqliteMemoryStore", () => {
       expect(await contents("default")).toEqual(["Heating at 22 degrees"]);
     });
 
-    it("puts a fact back whose replacement was forgotten by name", async () => {
+    it("can't put back a wording that was forgotten by name", async () => {
       const a = await learn("default", "Heating at 22 degrees");
       const b = await learn("default", "Heating at 20 degrees", [a!]);
       await store.deleteReplaced("default", "Heating at 22 degrees");
@@ -374,17 +396,33 @@ describe("SqliteMemoryStore", () => {
       expect(b).toBeDefined();
     });
 
-    it("deletes one replaced fact and what it replaced, nothing else", async () => {
+    it("deletes only the replaced fact it is asked to", async () => {
       const a = await learn("default", "Heating at 22 degrees");
       const b = await learn("default", "Heating at 20 degrees", [a!]);
       await learn("default", "Heating at 21 degrees", [b!]);
       expect(await store.deleteReplacedFact("default", b!)).toBe(true);
       expect(await contents("default")).toEqual(["Heating at 21 degrees"]);
-      expect(await store.getReplaced("default")).toEqual([]);
-      expect(store.goneSince("default", 0)).toEqual(
-        expect.arrayContaining(["Heating at 20 degrees", "Heating at 22 degrees"])
-      );
+      expect(await store.getReplaced("default")).toEqual([
+        expect.objectContaining({ id: a, content: "Heating at 22 degrees", replacedBy: "Heating at 21 degrees" }),
+      ]);
+      expect(store.goneSince("default", 0)).toEqual(["Heating at 20 degrees"]);
       expect(await store.deleteReplacedFact("default", b!)).toBe(false);
+
+      // The older one can still be put back, and forgetting the current one still takes it along.
+      expect(await store.restoreFact("default", a!)).toBe(true);
+      expect(await contents("default")).toEqual(["Heating at 22 degrees"]);
+      expect(await store.deleteFact("default", a!)).toBe(true);
+      expect(stored()).toEqual([]);
+    });
+
+    it("neither lists nor puts back a replaced fact past its time", async () => {
+      const a = await learn("default", "Heating at 22 degrees");
+      await learn("default", "Heating at 20 degrees", [a!]);
+      vi.useFakeTimers({ now: Date.now() + (REPLACED_FACT_DAYS + 1) * DAY });
+      expect(await store.getReplaced("default")).toEqual([]);
+      expect(await store.restoreFact("default", a!)).toBe(false);
+      expect(await store.deleteReplacedFact("default", a!)).toBe(false);
+      expect(await contents("default")).toEqual(["Heating at 20 degrees"]);
     });
 
     it("does not delete a live fact as if it were replaced", async () => {

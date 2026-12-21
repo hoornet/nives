@@ -9,9 +9,10 @@
  *
  * The page runs on Home Assistant's own origin, and fact text was learned from
  * chat, so the page puts it on screen only as text (`textContent`) and the
- * content security policy allows no inline script. Requests that change
- * something must carry a JSON body and the `X-Nives-Page` header, which a page
- * on another site can't send without the browser asking this server first.
+ * content security policy allows no inline script. Every request that changes
+ * something must carry the `X-Nives-Page` header, which a page on another site
+ * can't send without the browser asking this server first; a correction also
+ * comes as a JSON body.
  */
 
 import express, { type Express, type NextFunction, type Request, type Response } from "express";

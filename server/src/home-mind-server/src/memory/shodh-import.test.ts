@@ -268,6 +268,57 @@ describe("importing memories from Shodh", () => {
       expect(await store.getFacts("default")).toHaveLength(1);
     });
 
+    it("takes the notice away after a try that was still reporting its failure", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      shodh.state.fail = true;
+      const { startFresh } = await move({ retryMs: 1000 });
+      let shown!: () => void;
+      ha.callService.mockImplementationOnce(() => new Promise<void>((resolve) => (shown = () => resolve())));
+      await vi.advanceTimersByTimeAsync(1000);
+      await vi.waitFor(() => expect(ha.callService).toHaveBeenCalledTimes(2), { interval: 5 });
+
+      const fresh = startFresh();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(ha.callService).toHaveBeenCalledTimes(2);
+      shown();
+      expect(await fresh).toBe(true);
+      expect(ha.callService.mock.calls.map(([, service]) => service)).toEqual(["create", "create", "dismiss"]);
+    });
+
+    it("keeps trying when starting fresh can't be written", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      shodh.state.fail = true;
+      const { startFresh, stop: cancel } = await move({ retryMs: 1000 });
+      vi.spyOn(store, "importFacts").mockImplementationOnce(() => {
+        throw new Error("disk full");
+      });
+      await expect(startFresh()).rejects.toThrow("disk full");
+      expect(store.importPending).toBe(true);
+
+      shodh.state.fail = false;
+      await vi.advanceTimersByTimeAsync(1000);
+      await vi.waitFor(() => expect(store.importPending).toBe(false), { interval: 5 });
+      expect(await store.getFacts("default")).toHaveLength(2);
+      cancel();
+    });
+
+    it("goes on trying to take the notice away after starting fresh", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      shodh.state.fail = true;
+      const { startFresh, stop: cancel } = await move({ retryMs: 1000 });
+      ha.callService.mockRejectedValueOnce(new Error("down"));
+      expect(await startFresh()).toBe(true);
+      expect(ha.callService).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(ha.callService).toHaveBeenCalledTimes(3);
+      expect(ha.callService).toHaveBeenLastCalledWith("persistent_notification", "dismiss", undefined, {
+        notification_id: IMPORT_FAILED_NOTIFICATION_ID,
+      });
+      cancel();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(ha.callService).toHaveBeenCalledTimes(3);
+    });
+
     it("has nothing to start fresh from once the memories are moved", async () => {
       const { startFresh } = await move();
       expect(await startFresh()).toBe(false);

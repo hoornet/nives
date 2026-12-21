@@ -324,26 +324,32 @@ async def _async_report_household(hass: HomeAssistant, entry: NivesConfigEntry) 
             async with session.put(
                 url, json=body, headers=headers, timeout=aiohttp.ClientTimeout(total=30)
             ) as response:
-                if response.status == 404:
-                    # A server from before the memory page; nothing to tell it.
+                if response.status in (200, 404):
+                    # 404: a server from before the memory page; nothing to tell it.
                     return
-                if response.status != 200:
+                if response.status < 500:
                     _LOGGER.warning(
                         "Could not tell the Nives server which memory is the household's: "
                         "it answered HTTP %s",
                         response.status,
                     )
-                return
+                    return
+                # A server error, or the add-on still starting: try again.
+                _LOGGER.debug(
+                    "Household memory report %s/%s: the Nives server answered HTTP %s",
+                    attempt, MERGE_ATTEMPTS, response.status,
+                )
         except (aiohttp.ClientError, TimeoutError) as err:
             _LOGGER.debug(
                 "Household memory report %s/%s could not reach the Nives server: %s",
                 attempt, MERGE_ATTEMPTS, err,
             )
-            if attempt < MERGE_ATTEMPTS:
-                await asyncio.sleep(MERGE_RETRY_DELAY)
+        if attempt < MERGE_ATTEMPTS:
+            await asyncio.sleep(MERGE_RETRY_DELAY)
     _LOGGER.warning(
-        "Could not reach the Nives server to say which memory is the household's. "
-        "The memory page stays empty until Home Assistant loads Nives again."
+        "Could not tell the Nives server which memory is the household's. Until "
+        "Home Assistant loads Nives again, the memory page shows the memory it was "
+        "told about before, or none if it was never told."
     )
 
 

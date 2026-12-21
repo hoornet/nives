@@ -114,6 +114,9 @@ interface Departure {
   content?: string;
 }
 
+/** Replaced facts from before this time have expired. */
+const expiryCutoff = (): string => new Date(Date.now() - REPLACED_FACT_DAYS * 24 * 60 * 60 * 1000).toISOString();
+
 export class SqliteMemoryStore implements IMemoryStore {
   /**
    * Set while memories from an earlier version are still waiting to be moved
@@ -277,8 +280,10 @@ export class SqliteMemoryStore implements IMemoryStore {
       }
       return undefined;
     };
+    // Past its time a replaced fact is gone, even before the cleanup job removes it.
+    const kept = expiryCutoff();
     return rows
-      .filter((row) => row.replaced_at !== null)
+      .filter((row) => row.replaced_at !== null && row.replaced_at >= kept)
       .map((row) => {
         const replacedBy = current(row);
         return {
@@ -330,10 +335,12 @@ export class SqliteMemoryStore implements IMemoryStore {
     const result = this.db.transaction(() => {
       const fact = this.db
         .prepare(
-          `SELECT f.owner, f.key, f.replaced_by FROM facts f JOIN owners o ON o.id = f.owner
-           WHERE o.user_id = ? AND f.id = ? AND f.replaced_at IS NOT NULL`
+          `SELECT f.owner, f.key, f.replaced_by, f.replaced_at FROM facts f JOIN owners o ON o.id = f.owner
+           WHERE o.user_id = ? AND f.id = ? AND f.replaced_at >= ?`
         )
-        .get(userId, factId) as { owner: number; key: string; replaced_by: string | null } | undefined;
+        .get(userId, factId, expiryCutoff()) as
+        | { owner: number; key: string; replaced_by: string | null; replaced_at: string }
+        | undefined;
       if (!fact) return null;
       const same = this.db
         .prepare("SELECT 1 FROM facts WHERE owner = ? AND key = ? AND replaced_at IS NULL")
@@ -341,15 +348,15 @@ export class SqliteMemoryStore implements IMemoryStore {
       if (same) return null;
       // Corrected more than once: the last one in the chain is the one shown now.
       const step = this.db.prepare(
-        "SELECT id, content, replaced_by, replaced_at FROM facts WHERE id = ? AND owner = ?"
+        "SELECT id, content, created_at, replaced_by, replaced_at FROM facts WHERE id = ? AND owner = ?"
       );
       const seen = new Set<string>();
       let next = fact.replaced_by;
-      let current: { id: string; content: string } | undefined;
+      let current: { id: string; content: string; created_at: string } | undefined;
       while (next !== null && !seen.has(next)) {
         seen.add(next);
         const row = step.get(next, fact.owner) as
-          | { id: string; content: string; replaced_by: string | null; replaced_at: string | null }
+          | { id: string; content: string; created_at: string; replaced_by: string | null; replaced_at: string | null }
           | undefined;
         if (!row) break;
         if (row.replaced_at === null) {
@@ -358,7 +365,8 @@ export class SqliteMemoryStore implements IMemoryStore {
         }
         next = row.replaced_by;
       }
-      if (current) {
+      // A correction can land on a fact that was already there on its own; that one stays.
+      if (current && current.created_at >= fact.replaced_at) {
         this.db
           .prepare("UPDATE facts SET replaced_by = ?, replaced_at = ? WHERE id = ?")
           .run(factId, now, current.id);
@@ -366,28 +374,38 @@ export class SqliteMemoryStore implements IMemoryStore {
       this.db
         .prepare("UPDATE facts SET replaced_by = NULL, replaced_at = NULL, confirmed_at = ? WHERE id = ?")
         .run(now, factId);
-      return { gone: current?.content };
+      return { gone: current && current.created_at >= fact.replaced_at ? current.content : undefined };
     })();
     if (!result) return false;
     if (result.gone !== undefined) this.noteDeparture({ userId, content: result.gone });
     return true;
   }
 
-  /** Delete a replaced fact now, and what it had replaced. False if it isn't kept any more. */
+  /**
+   * Delete one replaced fact now, and nothing else: what it had replaced is
+   * passed on to what replaced it. False if it isn't kept any more.
+   */
   async deleteReplacedFact(userId: string, factId: string): Promise<boolean> {
     this.refuseWhilePending();
-    return this.db.transaction(() => {
-      const owner = this.db
+    const gone = this.db.transaction(() => {
+      const fact = this.db
         .prepare(
-          `SELECT f.owner FROM facts f JOIN owners o ON o.id = f.owner
-           WHERE o.user_id = ? AND f.id = ? AND f.replaced_at IS NOT NULL`
+          `SELECT f.owner, f.content, f.replaced_by FROM facts f JOIN owners o ON o.id = f.owner
+           WHERE o.user_id = ? AND f.id = ? AND f.replaced_at >= ?`
         )
-        .pluck()
-        .get(userId, factId) as number | undefined;
-      if (owner === undefined) return false;
-      this.deleteWithHistory(userId, owner, [factId]);
-      return true;
+        .get(userId, factId, expiryCutoff()) as
+        | { owner: number; content: string; replaced_by: string | null }
+        | undefined;
+      if (!fact) return null;
+      this.db
+        .prepare("UPDATE facts SET replaced_by = ? WHERE owner = ? AND replaced_by = ?")
+        .run(fact.replaced_by, fact.owner, factId);
+      this.db.prepare("DELETE FROM facts WHERE id = ?").run(factId);
+      return fact.content;
     })();
+    if (gone === null) return false;
+    this.noteDeparture({ userId, content: gone });
+    return true;
   }
 
   /** The household memory, as the integration last reported it; null until it has. */
@@ -414,8 +432,7 @@ export class SqliteMemoryStore implements IMemoryStore {
   }
 
   async removeExpired(): Promise<number> {
-    const before = new Date(Date.now() - REPLACED_FACT_DAYS * 24 * 60 * 60 * 1000).toISOString();
-    return this.db.prepare("DELETE FROM facts WHERE replaced_at < ?").run(before).changes;
+    return this.db.prepare("DELETE FROM facts WHERE replaced_at < ?").run(expiryCutoff()).changes;
   }
 
   mark(): number {

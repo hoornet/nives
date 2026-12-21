@@ -205,21 +205,32 @@ export async function moveShodhMemories(
 
   store.importPending = true;
   let timer: NodeJS.Timeout | undefined;
+  let noticeTimer: NodeJS.Timeout | undefined;
+  /** No more tries to move the memories. */
   let stopped = false;
-  const notice = async (service: "create" | "dismiss", text = {}): Promise<boolean> => {
-    try {
-      await ha.callService("persistent_notification", service, undefined, {
-        notification_id: IMPORT_FAILED_NOTIFICATION_ID,
-        ...text,
-      });
-      return true;
-    } catch (err) {
-      console.warn(`[memory] Could not ${service} the Home Assistant notice: ${String(err)}`);
-      return false;
-    }
+  /** Shutting down: nothing more at all. */
+  let closed = false;
+  // One notice call at a time, in order, so a slow "create" can't land after the "dismiss" that follows it.
+  let notices: Promise<unknown> = Promise.resolve();
+  const notice = (service: "create" | "dismiss", text = {}): Promise<boolean> => {
+    const call = notices.then(async () => {
+      try {
+        await ha.callService("persistent_notification", service, undefined, {
+          notification_id: IMPORT_FAILED_NOTIFICATION_ID,
+          ...text,
+        });
+        return true;
+      } catch (err) {
+        console.warn(`[memory] Could not ${service} the Home Assistant notice: ${String(err)}`);
+        return false;
+      }
+    });
+    notices = call;
+    return call;
   };
   const clearNotice = async () => {
-    if (!(await notice("dismiss")) && !stopped) timer = setTimeout(clearNotice, retryMs);
+    clearTimeout(noticeTimer);
+    if (!(await notice("dismiss")) && !closed) noticeTimer = setTimeout(clearNotice, retryMs);
   };
   let noticed = false;
   const attempt = async () => {
@@ -246,18 +257,23 @@ export async function moveShodhMemories(
     }
   };
   await attempt();
-  const stop = () => {
+  const stopTrying = () => {
     stopped = true;
     clearTimeout(timer);
   };
   return {
-    stop,
+    stop: () => {
+      stopTrying();
+      closed = true;
+      clearTimeout(noticeTimer);
+    },
     startFresh: async () => {
       if (!store.importPending) return false;
-      stop();
+      // Written first: if it fails, the memory is still waiting and the tries go on.
       store.importFacts([], true);
+      stopTrying();
       console.log("[memory] Started with an empty memory; the earlier memories could not be read");
-      await notice("dismiss");
+      await clearNotice();
       return true;
     },
   };
