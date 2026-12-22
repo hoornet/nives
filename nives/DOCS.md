@@ -242,7 +242,7 @@ memory is still there as it was when you upgraded.
 | Room map entity types | Advanced. Which entity types go in the room map when it is not built from exposed entities: a comma-separated list such as `light,switch,climate,sensor`, or `all` for every entity in the house. Leave empty for a sensible default. |
 | Log Level | `debug`, `info`, `warn`, or `error`. Use `debug` for troubleshooting. |
 
-**What Nives may do, whatever the settings.** Nives sticks to everyday device control: switching and dimming, locks, covers, climate, media players, vacuums, your exposed scripts and scenes, helpers and timers, to-do lists, calendars, weather, announcements and notifications. Anything else is off-limits, whoever asks: restarting or stopping Home Assistant, the host, add-ons and backups, shell and REST commands, MQTT, and the services other integrations add for themselves. A request that names no device is only carried out for notifications and the shopping list. Notifications from Nives carry a title and a message with simple display options, and no links to tap, buttons, pictures or files. When Nives looks at your devices, it doesn't see access tokens or GPS coordinates. To let Nives run something beyond this, put it in a script and expose the script to Assist. Nives plays media from your music and video libraries (such as Jellyfin, Plex, DLNA servers or Music Assistant), radio stations, audio from your local media folder and streaming services; not camera recordings, photo libraries or web addresses. It sends an alarm or lock code only a few times in ten minutes. The automations Nives writes follow the same rules, and in addition they start only from your devices, the time, the sun, zones, calendars, tags or a spoken sentence, don't fire events, use device triggers or actions, or carry security codes, and their templates stick to simple shapes: reading a device by its name, such as `states('sensor.kitchen_temperature')`, what triggered the automation, the time, numbers and text, with simple formatting such as rounding and comparisons. Nives changes automations only in a conversation, after showing you a preview and hearing your yes.
+**What Nives may do, whatever the settings.** Nives sticks to everyday device control: switching and dimming, locks, covers, climate, media players, vacuums, your exposed scripts and scenes, helpers and timers, to-do lists, calendars, weather, announcements and notifications. Anything else is off-limits, whoever asks: restarting or stopping Home Assistant, the host, add-ons and backups, shell and REST commands, MQTT, and the services other integrations add for themselves. A request that names no device is only carried out for notifications and the shopping list. Notifications from Nives carry a title and a message with simple display options, and no links to tap, buttons, pictures or files. A web address in the text is always written out in full. When Nives looks at your devices, it doesn't see access tokens or GPS coordinates. To let Nives run something beyond this, put it in a script and expose the script to Assist. Nives plays media from your music and video libraries (such as Jellyfin, Plex, DLNA servers or Music Assistant), radio stations, audio from your local media folder and streaming services; not camera recordings, photo libraries or web addresses. It sends an alarm or lock code only a few times in ten minutes. The automations Nives writes follow the same rules, and in addition they start only from your devices, the time, the sun, zones, calendars, tags or a spoken sentence, don't fire events, use device triggers or actions, or carry security codes, and their templates stick to simple shapes: reading a device by its name, such as `states('sensor.kitchen_temperature')`, what triggered the automation, the time, numbers and text, with simple formatting such as rounding and comparisons. Nives changes automations only in a conversation, after showing you a preview and hearing your yes.
 
 ---
 
@@ -268,6 +268,19 @@ or ask it to forget something.
   memory**, also when you ask it to; error codes are remembered as usual. It
   recognises them by how they are said, so if one ever slips through, or you
   told an earlier version one, ask Nives what it remembers and have it forget it.
+
+**The Nives page.** Nives has a page in Home Assistant's sidebar that everyone in
+the house can open. It lists what Nives remembers for the household, and anyone
+can correct a memory there or forget it. A corrected memory shows what it said
+before, with a button to put that back. Memories replaced in the last 30 days
+are listed underneath, where you can also put one back or delete it right away. A
+code, PIN or password an earlier version saved is shown as hidden, so you can
+forget it; like Nives itself, the page recognises these by how they are said. With
+**Shared memory** off, each person also sees the memories Nives keeps only for
+them, and nobody else's. That part needs Home Assistant's Supervisor 2026.10.4 or
+newer, which tells the page who is looking; with an older one, the page shows
+the household's memories only. The add-on puts the page in the sidebar once; if
+you don't see it, open the add-on and turn on **Show in sidebar**.
 
 **Upgrading from 2.12 or earlier.** Nives moves your memories to its new
 database the first time the new version starts, usually within seconds. The old

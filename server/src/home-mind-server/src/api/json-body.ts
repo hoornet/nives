@@ -34,7 +34,7 @@ const jsonBodyErrorHandler: ErrorRequestHandler = (err, _req, res, next) => {
 };
 
 /** Mounts the JSON parser and, right behind it, the handler for what it refuses. */
-export function mountJsonBody(app: Express): void {
-  app.use(express.json(JSON_BODY_OPTIONS));
+export function mountJsonBody(app: Express, limit: string = JSON_BODY_OPTIONS.limit): void {
+  app.use(express.json({ ...JSON_BODY_OPTIONS, limit }));
   app.use(jsonBodyErrorHandler);
 }

@@ -43,6 +43,12 @@ export interface IMemoryStore {
   /** Resolves once they are here; at once if there is nothing to wait for. */
   whenImported(): Promise<void>;
 
+  /**
+   * Note which memory the integration uses for the whole house, and whether each
+   * Home Assistant user has one of their own as well. The memory page reads it.
+   */
+  setHousehold?(household: { userId: string; sharedMemory: boolean }): void;
+
   /** Every user id that has facts. */
   listUsers(): Promise<string[]>;
   /** Drop replaced facts that have been kept long enough; returns how many. */

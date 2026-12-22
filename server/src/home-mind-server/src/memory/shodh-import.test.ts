@@ -226,7 +226,7 @@ describe("importing memories from Shodh", () => {
     it("keeps going when Home Assistant can't show the notice", async () => {
       ha.callService.mockRejectedValue(new Error("not up yet"));
       shodh.state.fail = true;
-      const cancel = await move();
+      const { stop: cancel } = await move();
       expect(store.importPending).toBe(true);
       cancel();
     });
@@ -244,13 +244,94 @@ describe("importing memories from Shodh", () => {
       expect(existsSync(storage)).toBe(true);
     });
 
+    it("can start fresh when the earlier memories can't be read", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      shodh.state.fail = true;
+      const { startFresh } = await move({ retryMs: 1000 });
+      const waiting = store.whenImported();
+      const requests = shodh.state.requests;
+
+      expect(await startFresh()).toBe(true);
+      await waiting;
+      expect(store.importPending).toBe(false);
+      expect(store.importRecord()).toMatchObject({ facts: 0, startedFresh: true });
+      expect(ha.callService).toHaveBeenLastCalledWith("persistent_notification", "dismiss", undefined, {
+        notification_id: IMPORT_FAILED_NOTIFICATION_ID,
+      });
+      await store.addFacts("default", [{ content: "User's name is Jure", category: "identity" }]);
+
+      // No more tries, and a second press changes nothing.
+      shodh.state.fail = false;
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(shodh.state.requests).toBe(requests);
+      expect(await startFresh()).toBe(false);
+      expect(await store.getFacts("default")).toHaveLength(1);
+    });
+
+    it("takes the notice away after a try that was still reporting its failure", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      shodh.state.fail = true;
+      const { startFresh } = await move({ retryMs: 1000 });
+      let shown!: () => void;
+      ha.callService.mockImplementationOnce(() => new Promise<void>((resolve) => (shown = () => resolve())));
+      await vi.advanceTimersByTimeAsync(1000);
+      await vi.waitFor(() => expect(ha.callService).toHaveBeenCalledTimes(2), { interval: 5 });
+
+      const fresh = startFresh();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(ha.callService).toHaveBeenCalledTimes(2);
+      shown();
+      expect(await fresh).toBe(true);
+      expect(ha.callService.mock.calls.map(([, service]) => service)).toEqual(["create", "create", "dismiss"]);
+    });
+
+    it("keeps trying when starting fresh can't be written", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      shodh.state.fail = true;
+      const { startFresh, stop: cancel } = await move({ retryMs: 1000 });
+      vi.spyOn(store, "importFacts").mockImplementationOnce(() => {
+        throw new Error("disk full");
+      });
+      await expect(startFresh()).rejects.toThrow("disk full");
+      expect(store.importPending).toBe(true);
+
+      shodh.state.fail = false;
+      await vi.advanceTimersByTimeAsync(1000);
+      await vi.waitFor(() => expect(store.importPending).toBe(false), { interval: 5 });
+      expect(await store.getFacts("default")).toHaveLength(2);
+      cancel();
+    });
+
+    it("goes on trying to take the notice away after starting fresh", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      shodh.state.fail = true;
+      const { startFresh, stop: cancel } = await move({ retryMs: 1000 });
+      ha.callService.mockRejectedValueOnce(new Error("down"));
+      expect(await startFresh()).toBe(true);
+      expect(ha.callService).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(ha.callService).toHaveBeenCalledTimes(3);
+      expect(ha.callService).toHaveBeenLastCalledWith("persistent_notification", "dismiss", undefined, {
+        notification_id: IMPORT_FAILED_NOTIFICATION_ID,
+      });
+      cancel();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(ha.callService).toHaveBeenCalledTimes(3);
+    });
+
+    it("has nothing to start fresh from once the memories are moved", async () => {
+      const { startFresh } = await move();
+      expect(await startFresh()).toBe(false);
+      expect(await store.getFacts("default")).toHaveLength(2);
+    });
+
     it("stops Shodh when the copy fails too", async () => {
       const storage = path.join(dir, "shodh");
       mkdirSync(storage);
       writeFileSync(path.join(storage, "data"), "x");
       shodh.state.fail = true;
       const stop = vi.fn();
-      const cancel = await move({
+      const { stop: cancel } = await move({
         shodhUrl: undefined,
         shodhStorage: storage,
         start: async () => ({ ...source(), stop }),

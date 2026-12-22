@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.14.0
+
+- **A page that shows what Nives remembers.** Nives now has a page in Home Assistant's sidebar, for everyone in the house. Read through what it remembers, correct a memory that isn't right, or forget one. As in conversation, Nives doesn't save a door, alarm or Wi-Fi code, PIN or password written in a correction.
+- If an earlier version saved a door, alarm or Wi-Fi code, PIN or password, the page shows it as hidden, so you can forget it. Like Nives itself, the page recognises these by how they are said.
+- **Changed your mind about a correction?** A corrected memory shows what it said before, with a button to put that back. Memories replaced in the last 30 days are listed on the page too, where you can also put one back or delete it right away.
+- With Shared memory off, each person also sees the memories Nives keeps only for them, and nobody sees anyone else's. This needs Supervisor 2026.10.4 or newer; with an older one, the page shows the household's memories.
+- If your memories from an earlier version can't be moved, an administrator can start with an empty memory from the page.
+- **A link in a notification always shows where it goes.** Nives can still send you a web address, but only written out in full, not behind other words. Bold text and line breaks still work. Automations whose notifications have other links or pictures in the text keep working, but you change them in Home Assistant, not by asking Nives.
+- **A value in a notification is always filled in.** Home Assistant no longer fills in templates in a notification that is sent directly, so Nives looks the value up and writes it out. Automations can still use templates.
+- GPS coordinates stay hidden from Nives in more places, such as the address sensor of the Home Assistant phone app.
+- Home Assistant will ask for one restart, as with every update. Server 0.23.0.
+
 ## 2.13.4
 
 - **Nives no longer saves door, alarm or Wi-Fi codes, PINs or passwords to its memory**, even when asked to, because anyone who can talk to Nives can hear what it remembers. Error codes and other codes that open nothing are remembered as before. Nives recognises these by how they are said, so if one ever slips through, or you told an earlier version one, ask Nives what it remembers and have it forget it.

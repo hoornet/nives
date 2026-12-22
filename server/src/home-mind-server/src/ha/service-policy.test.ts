@@ -147,11 +147,11 @@ describe("notifyRefusal", () => {
       "{{ 'command' }}_dnd",
       "comm {{- 'and_dnd' }}",
     ]) {
-      expect(notifyRefusal("mobile_app_phone", { message })).toMatch(/command to the phone/);
+      expect(notifyRefusal("mobile_app_phone", { message }, undefined, true)).toMatch(/command to the phone/);
     }
-    expect(notifyRefusal("mobile_app_phone", { message: "{{ 'x' }}" })).toMatch(/plain text/);
+    expect(notifyRefusal("mobile_app_phone", { message: "{{ 'x' }}" }, undefined, true)).toMatch(/plain text/);
     expect(
-      notifyRefusal("mobile_app_phone", { message: "{% if false %} hello {% else %}{{ 'x' }}{% endif %}" })
+      notifyRefusal("mobile_app_phone", { message: "{% if false %} hello {% else %}{{ 'x' }}{% endif %}" }, undefined, true)
     ).toMatch(/statements/);
   });
 
@@ -191,14 +191,88 @@ describe("notifyRefusal", () => {
     expect(notifyRefusal("send_message", { message: "hi", entity_id: "notify.kitchen" })).toBeNull();
   });
 
-  it("lets an ordinary message through, templated or not", () => {
-    expect(notifyRefusal("mobile_app_phone", { message: "Dinner is ready", title: "Kitchen" })).toBeNull();
-    expect(notifyRefusal("mobile_app_phone", { message: "TTS engine is fine" })).toBeNull();
-    expect(
-      notifyRefusal("mobile_app_phone", { message: "It is {{ states('sensor.outside') }} outside" })
-    ).toBeNull();
-    expect(notifyRefusal("mobile_app_phone", { message: "Now {{ states('sensor.outside') }}" })).toBeNull();
-    expect(notifyRefusal("mobile_app_phone", { message: "Hi {{ name }}!" })).toBeNull();
+  it("takes an address written out, and no formatting that hides one", () => {
+    for (const message of [
+      "Recipe: https://example.com/soup?id=2",
+      "[Kitchen] Window open (since 21:30)",
+      "[Kitchen]: 21:30, [Hall]: open/closed",
+      "[Kitchen]: window:open",
+      "[Data]: 5 GB, [File]: missing",
+      "[Alarm]: zone1:armed",
+      "Temp <5|Humidity 40",
+      "Below 5 °C <b>outside</b><br>Humidity < 40 % | fine",
+    ]) {
+      expect(notifyRefusal("mobile_app_phone", { message, title: message }), message).toBeNull();
+    }
+    for (const text of [
+      '<a href="https://example.com">Recipe</a>',
+      "<img src='/local/garden.jpg'>",
+      '<a title "<" href="https://example.com">Recipe</a>',
+      '<span style="color: red">Hot</span>',
+      "[Recipe](https://example.com)",
+      "![Garden](/local/garden.jpg)",
+      "See [Recipe]\n\n[Recipe]: https://example.com",
+      "See [Recipe]\n\n[Recipe]: &#104;ttps://example.com",
+      "See [Recipe]\n\n[Recipe]: https&colon;//example.com",
+      "See [Recipe]\n\n[Recipe]: \\/\\/example.com",
+      "> [Recipe]\n>\n> [Recipe]:\n> https://example.com",
+      "[Recipe]: mailto:cook@example.com",
+      "[Recipe]: geo:46.05,14.5",
+      "[Recipe]: data:text/plain,soup",
+      "[Recipe]: javascript:void(0)",
+      "[Recipe]: recipes://soup",
+      "![Garden]\n\n[Garden]: /local/garden.jpg",
+      "<https://example.com|Recipe>",
+      "<!date^1392734382^Recipe for {date}^https://example.com/|Recipe>",
+    ]) {
+      expect(notifyRefusal("mobile_app_phone", { message: text }), text).toMatch(/written out/);
+      expect(notifyRefusal("send_message", { message: "hi", title: text }), text).toMatch(/written out/);
+    }
+    expect(notifyRefusal("mobile_app_phone", { message: "hi", data: { subtitle: "[Recipe](example.com)" } })).toMatch(
+      /not available to you/
+    );
+  });
+
+  it("takes no template in a notification sent directly", () => {
+    for (const text of ["It is {{ states('sensor.out') }} °C", "{% if true %}Hi{% endif %}", "Hi {# there #}"]) {
+      expect(notifyRefusal("mobile_app_phone", { message: text }), text).toMatch(/exactly as written/);
+      expect(notifyRefusal("mobile_app_phone", { message: "hi", title: text }), text).toMatch(/exactly as written/);
+    }
+  });
+
+  it("takes a long report in an automation, up to a limit when it has templates", () => {
+    const inAutomation = (message: string) => notifyRefusal("mobile_app_phone", { message }, undefined, true);
+    const line = "Living room: {{ states('sensor.living_room_temperature') }} °C\n";
+    expect(inAutomation(line.repeat(60))).toBeNull();
+    expect(inAutomation(line.repeat(80))).toMatch(/at most 4000 characters/);
+    expect(inAutomation("A plain line of text.\n".repeat(400))).toBeNull();
+  });
+
+  it("takes ordinary templates in an automation, and none that finish a hidden link", () => {
+    const inAutomation = (message: string) => notifyRefusal("mobile_app_phone", { message, title: message }, undefined, true);
+    for (const message of [
+      "<b>{{ states('sensor.t') }}</b> °C outside",
+      "Inside 21 °C<br>{{ states('sensor.t') }} °C outside",
+      "Temperature <{{ states('input_number.limit') }} °C",
+      "[Kitchen]: {{ states('sensor.kitchen') }} °C",
+      "[{{ now().strftime('%H:%M') }}]: {{ states('sensor.a') }}/{{states('sensor.b')}} mm",
+      "It is {{ 'cold' if states('sensor.out') | float < 5 else 'warm' }} outside",
+      "Recipe: {{ 'https://example.com' }}",
+    ]) {
+      expect(inAutomation(message), message).toBeNull();
+    }
+    for (const message of [
+      "See [Recipe]{{ '(https://example.com)' }}",
+      "Soup {{ '[Recipe](https://example.com)' }}",
+      "See [Recipe]{{ '' }}(https://example.com)",
+      "See [Recipe]{{ states('sensor.empty') }}(https://example.com)",
+      "See [Recipe] {{- '(https://example.com)' }}",
+      "[Recipe]: {{ 'https://example.com' }}",
+      "See [Recipe]{{ '' if is_state('sun.sun', 'x') else '(https://example.com)' }}",
+      "<a {{ 'href' }}='https://example.com'>Recipe</a>",
+    ]) {
+      expect(inAutomation(message), message).toMatch(/written out/);
+    }
   });
 });
 

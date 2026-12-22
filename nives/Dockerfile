@@ -144,6 +144,8 @@ COPY --from=shodh /usr/local/bin/shodh /usr/local/bin/shodh
 # Copy built server from stage 2
 WORKDIR /opt/nives
 COPY --from=builder /build/dist ./dist
+# The memory page's HTML, script and style; tsc copies only TypeScript.
+COPY --from=builder /build/src/page/assets ./dist/page/assets
 COPY --from=builder /build/node_modules ./node_modules
 COPY --from=builder /build/package.json ./
 

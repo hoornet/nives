@@ -238,10 +238,60 @@ export function serviceRefusal(domain: string, service: string, targeted: boolea
  */
 const PHONE_COMMANDS = /^\s*(command_\w*|request_location_update|clear_notification|remove_channel|tts)\s*$/i;
 
+/** Any part of a template. */
+const TEMPLATE = /\{[{%#]/;
+
 /** The text of a message with its template blocks taken out. */
 function literalText(message: string): string {
   return message.replace(/\{\{[\s\S]*?\}\}|\{%[\s\S]*?%\}|\{#[\s\S]*?#\}/g, "");
 }
+
+/** A message with the whitespace that `-` markers strip already gone, as Home Assistant renders it. */
+function tightened(message: string): string {
+  return message.replace(/\s*(\{\{-|\{%-|\{#-)/g, "$1").replace(/(-\}\}|-%\}|-#\})\s*/g, "$1");
+}
+
+/**
+ * Formatting that can put other words over a link or have a picture fetched: an
+ * HTML tag with attributes, a Markdown link or picture, a link defined elsewhere
+ * in the text, and Slack's own forms. Phones and Home Assistant's notification
+ * panel format a message on their own, so this is about the text, whatever
+ * `parse_mode` says. A plain address is fine: it shows where it leads.
+ */
+const LINK_MARKUP = new RegExp(
+  [
+    String.raw`<[a-z][\w:-]*[\s/][^>]*=`,
+    String.raw`\]\(`,
+    // "[Recipe]: <address>", also in a quote or on the next line. A time or a
+    // state after a bracket, "[Hall]: 21:30", is no address.
+    String.raw`\]:[\s>]*<?(\/\S|[a-z][a-z0-9+.-]*:\/|(https?|mailto|tel|sms|geo|intent|file|data|javascript|vbscript):|\S*(\\|&(#|\w+;)))`,
+    String.raw`<![^<>]*\||<[a-z/][^<>|\s]*\|`,
+  ].join("|"),
+  "i"
+);
+
+/**
+ * Whether a text has such formatting. Only an automation's text may hold a
+ * template, so it is read without the templates, with all the words they quote
+ * in their place, and with one quoted text at a time, as an `if ... else` picks.
+ */
+function hasLinkMarkup(text: string): boolean {
+  const joined = tightened(text);
+  const readings = [literalText(joined)];
+  let most = 0;
+  const filled = (pick: (quoted: string[]) => string) =>
+    joined.replace(/\{\{[\s\S]*?\}\}/g, (template) => {
+      const quoted = (template.match(/'[^']*'|"[^"]*"/g) ?? []).map((words) => words.slice(1, -1));
+      most = Math.max(most, quoted.length);
+      return pick(quoted);
+    });
+  readings.push(filled((quoted) => quoted.join("")));
+  for (let i = 0; i < most; i++) readings.push(filled((quoted) => quoted[i] ?? quoted.at(-1) ?? ""));
+  return readings.some((text) => LINK_MARKUP.test(text));
+}
+
+/** The longest text with templates that is checked: each quoted text in it is one more reading. */
+const MAX_TEMPLATED_LENGTH = 4000;
 
 /** The fields of a notification call the assistant may fill. `target` is checked on its own. */
 const NOTIFY_FIELDS: ReadonlySet<string> = new Set(["message", "title", "data", "target", "entity_id"]);
@@ -282,11 +332,11 @@ const NOTIFY_DATA_KEYS: ReadonlySet<string> = new Set([
 /** iOS keeps its display options in `push`; these, as plain values. */
 const NOTIFY_PUSH_KEYS: ReadonlySet<string> = new Set(["sound", "badge", "interruption-level"]);
 
-/** A number, a yes or no, or text that is no web address and no template. */
+/** A number, a yes or no, or text that is no web address, no link and no template. */
 const plainValue = (value: unknown): boolean =>
   typeof value === "number" ||
   typeof value === "boolean" ||
-  (typeof value === "string" && !/:\/\/|\{[{%#]/.test(value));
+  (typeof value === "string" && !/:\/\//.test(value) && !TEMPLATE.test(value) && !LINK_MARKUP.test(value));
 
 /** Why the extra fields of a notification are not available, or null. */
 function notifyFieldsRefusal(payload: Record<string, unknown>): string | null {
@@ -327,15 +377,18 @@ function notifyFieldsRefusal(payload: Record<string, unknown>): string | null {
  * send a message to the recipients the user configured, but not pick its own
  * (`target` on the per-service notify calls, which on email or messaging
  * services reaches anyone), and not send the companion app's phone commands,
- * written out or assembled by a template, and nothing beyond a message, a title
- * and display options (`notifyFieldsRefusal`).
+ * written out or assembled by a template, nothing beyond a message, a title and
+ * display options (`notifyFieldsRefusal`), and no link hidden behind other
+ * words (`hasLinkMarkup`).
  *
  * @param target A `target` given beside the payload, as an automation step has.
+ * @param automation Whether an automation sends it, which may use templates.
  */
 export function notifyRefusal(
   service: string,
   payload: Record<string, unknown>,
-  target: unknown = undefined
+  target: unknown = undefined,
+  automation = false
 ): string | null {
   const data =
     payload.data && typeof payload.data === "object" ? (payload.data as Record<string, unknown>) : {};
@@ -348,18 +401,33 @@ export function notifyRefusal(
   }
   const fields = notifyFieldsRefusal(payload);
   if (fields) return fields;
+  const texts = [payload.title, payload.message].filter((text) => typeof text === "string");
+  // Home Assistant fills in templates when an automation runs. In a direct call
+  // it stopped doing so in 2024.10; older versions still do, after this check.
+  if (!automation && texts.some((text) => TEMPLATE.test(text))) {
+    return (
+      `A notification is sent exactly as written, so a template in it is not filled in. Look the ` +
+      `value up first, then write it into the text.`
+    );
+  }
+  if (texts.some((text) => text.length > MAX_TEMPLATED_LENGTH && TEMPLATE.test(text))) {
+    return `A notification with templates can have at most ${MAX_TEMPLATED_LENGTH} characters. Make it shorter.`;
+  }
+  if (texts.some(hasLinkMarkup)) {
+    return (
+      `A notification can't have links, pictures or styled tags in its text. A web address must be ` +
+      `written out in full, as plain text.`
+    );
+  }
   const message = payload.message;
   if (typeof message === "string") {
     if (/\{%/.test(message)) {
       return `A notification's message may not contain {% %} statements; use plain text and {{ }} values.`;
     }
     const templated = literalText(message) !== message;
-    // The message as rendered, with the whitespace that `-` markers strip
-    // already gone. A phone command is one word, so a template that touches
-    // a word of the text could complete it into one.
-    const joined = message
-      .replace(/\s*(\{\{-|\{%-|\{#-)/g, "$1")
-      .replace(/(-\}\}|-%\}|-#\})\s*/g, "$1");
+    // A phone command is one word, so a template that touches a word of the
+    // text could complete it into one.
+    const joined = tightened(message);
     const literal = literalText(joined).trim();
     if (templated && literal === "") {
       return `A notification's message must include some plain text, not only a template.`;

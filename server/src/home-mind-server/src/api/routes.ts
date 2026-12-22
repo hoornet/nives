@@ -60,6 +60,11 @@ export const ChatRequestSchema = z.object({
   images: z.array(z.string()).optional(),
 });
 
+const HouseholdSchema = z.object({
+  userId: z.string().trim().min(1).max(200),
+  sharedMemory: z.boolean(),
+});
+
 const AddFactSchema = z.object({
   content: z.string().min(1, "Fact content is required"),
   category: z.enum([
@@ -329,6 +334,20 @@ export function createRouter(
       const message = error instanceof Error ? error.message : "Unknown error";
       res.status(500).json({ error: message });
     }
+  });
+
+  /**
+   * PUT /api/household
+   * The integration says, on every setup, which memory is the household's and
+   * whether shared memory is on. The memory page shows that one to everyone.
+   */
+  router.put("/household", (req: Request, res: Response) => {
+    const parsed = HouseholdSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: "Invalid request", details: parsed.error.issues });
+    }
+    memory.setHousehold?.(parsed.data);
+    res.json({ ok: true });
   });
 
   /**

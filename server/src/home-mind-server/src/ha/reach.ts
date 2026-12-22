@@ -232,7 +232,7 @@ function checkActionStep(step: Record<string, unknown>, reach: Reach): void {
     const payload = plainObject(step.data) ? step.data : plainObject(step.service_data) ? step.service_data : {};
     const why =
       serviceRefusal(domain, service, actionIsTargeted(step, domain, service)) ??
-      (domain === "notify" ? notifyRefusal(service, payload, step.target) : null) ??
+      (domain === "notify" ? notifyRefusal(service, payload, step.target, true) : null) ??
       mediaRefusal(payload, service === "browse_media" || service === "search_media") ??
       (CODE_DOMAINS.has(domain) && payload.code !== undefined
         ? `A security code is not available to you in an automation. The user can add the code ` +

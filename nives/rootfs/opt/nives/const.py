@@ -28,6 +28,8 @@ API_HEALTH_ENDPOINT = "/api/health"
 # POST {API_MEMORY_ENDPOINT}/<user_id>/merge copies facts older versions wrote
 # into per-user memories into the shared one, once (see __init__.py).
 API_MEMORY_ENDPOINT = "/api/memory"
+# PUT: which memory is the household's, for the memory page (see __init__.py).
+API_HOUSEHOLD_ENDPOINT = "/api/household"
 API_STT_ENDPOINT = "/api/stt"
 API_TTS_ENDPOINT = "/api/tts"
 

@@ -1,5 +1,5 @@
 name: "Nives"
-version: "2.13.4"
+version: "2.14.0"
 slug: "nives"
 description: "AI assistant with cognitive memory for Home Assistant"
 url: "https://github.com/hoornet/nives"
@@ -21,7 +21,13 @@ map:
   - config:rw
 ports:
   3100/tcp: null
+# The memory page. Ingress signs people in and tells the page who they are, so
+# it is for everyone in the house, not only administrators.
+ingress: true
+ingress_port: 8099
+panel_title: "Nives"
 panel_icon: "mdi:brain"
+panel_admin: false
 options:
   cloud:
     voice_key: ""

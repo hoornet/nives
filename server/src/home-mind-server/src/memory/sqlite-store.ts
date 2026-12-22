@@ -24,6 +24,7 @@ const DEPARTURE_MS = 60 * 60 * 1000;
 
 const SCHEMA_VERSION = 1;
 const IMPORT_KEY = "shodh_import";
+const HOUSEHOLD_KEY = "household";
 const DEFAULT_CONFIDENCE = 0.8;
 
 const SCHEMA = `
@@ -67,6 +68,27 @@ export interface ImportRecord {
   facts: number;
   /** Facts that said the same as another one and were folded into it. */
   duplicates: number;
+  /** Someone chose to start without the earlier memories, which could not be read. */
+  startedFresh?: true;
+}
+
+/** A fact another one replaced, kept hidden for a while. */
+export interface ReplacedFact {
+  id: string;
+  content: string;
+  category: FactCategory;
+  replacedAt: Date;
+  /** What replaced it, while that is still there. */
+  replacedBy?: string;
+  /** The id of that fact. */
+  replacedById?: string;
+}
+
+/** The memory the integration uses for the whole house, as it last said. */
+export interface Household {
+  userId: string;
+  /** Off: each Home Assistant user who chats has a memory of their own as well. */
+  sharedMemory: boolean;
 }
 
 interface FactRow {
@@ -93,6 +115,9 @@ interface Departure {
   userId?: string;
   content?: string;
 }
+
+/** Replaced facts from before this time have expired. */
+const expiryCutoff = (): string => new Date(Date.now() - REPLACED_FACT_DAYS * 24 * 60 * 60 * 1000).toISOString();
 
 export class SqliteMemoryStore implements IMemoryStore {
   /**
@@ -161,19 +186,21 @@ export class SqliteMemoryStore implements IMemoryStore {
     const now = new Date().toISOString();
     return this.db.transaction(() => {
       const owner = this.ownerOf(userId);
+      // A replacement that said what another fact already said is not linked to
+      // that one: putting the old one back or forgetting it must leave it alone.
       const hide = this.db.prepare(
-        `UPDATE facts SET replaced_by = @id, replaced_at = @now
+        `UPDATE facts SET replaced_by = @by, replaced_at = @now
          WHERE id = @old AND id <> @id AND owner = @owner AND replaced_at IS NULL`
       );
       return facts.map((fact) => {
-        const { id } = this.put(owner, {
+        const { id, isNew } = this.put(owner, {
           content: fact.content,
           category: fact.category,
           confidence: fact.confidence ?? DEFAULT_CONFIDENCE,
           source,
           createdAt: now,
         });
-        for (const old of fact.replaces ?? []) hide.run({ id, old, owner, now });
+        for (const old of fact.replaces ?? []) hide.run({ id, by: isNew ? id : null, old, owner, now });
         return id;
       });
     })();
@@ -227,6 +254,178 @@ export class SqliteMemoryStore implements IMemoryStore {
     return count;
   }
 
+  /** The replaced facts still kept, the most recently replaced first. */
+  async getReplaced(userId: string): Promise<ReplacedFact[]> {
+    this.refuseWhilePending();
+    const rows = this.db
+      .prepare(
+        `SELECT f.id, f.content, f.category, f.replaced_by, f.replaced_at
+         FROM facts f JOIN owners o ON o.id = f.owner
+         WHERE o.user_id = ? ORDER BY f.replaced_at DESC, f.rowid DESC`
+      )
+      .all(userId) as {
+      id: string;
+      content: string;
+      category: FactCategory;
+      replaced_by: string | null;
+      replaced_at: string | null;
+    }[];
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    // Corrected more than once: name the fact in use now, at the end of the chain.
+    const current = (row: (typeof rows)[number]): (typeof rows)[number] | undefined => {
+      const seen = new Set<string>();
+      let next = row.replaced_by;
+      while (next !== null && !seen.has(next)) {
+        seen.add(next);
+        const step = byId.get(next);
+        if (!step) return undefined;
+        if (step.replaced_at === null) return step;
+        next = step.replaced_by;
+      }
+      return undefined;
+    };
+    // Past its time a replaced fact is gone, even before the cleanup job removes it.
+    const kept = expiryCutoff();
+    return rows
+      .filter((row) => row.replaced_at !== null && row.replaced_at >= kept)
+      .map((row) => {
+        const replacedBy = current(row);
+        return {
+          id: row.id,
+          content: row.content,
+          category: row.category,
+          replacedAt: new Date(row.replaced_at!),
+          ...(replacedBy === undefined ? {} : { replacedBy: replacedBy.content, replacedById: replacedBy.id }),
+        };
+      });
+  }
+
+  /**
+   * Change what a fact says. The old wording is kept, hidden, like any replaced
+   * fact, unless only case, spacing or a full stop changed. Returns the id of the
+   * fact that says it now, or null if there is no such fact.
+   */
+  async correctFact(userId: string, factId: string, content: string): Promise<string | null> {
+    this.refuseWhilePending();
+    const now = new Date().toISOString();
+    const result = this.db.transaction(() => {
+      const fact = this.liveFact(userId, factId);
+      if (!fact) return null;
+      if (factKey(content) === fact.key) {
+        this.db.prepare("UPDATE facts SET content = ?, confirmed_at = ? WHERE id = ?").run(content, now, factId);
+        return { id: factId };
+      }
+      const { id, isNew } = this.put(fact.owner, {
+        content,
+        category: fact.category,
+        confidence: fact.confidence,
+        source: "typed",
+        createdAt: now,
+      });
+      // Landed on a fact that was already there: not linked, as in addFacts.
+      this.db
+        .prepare("UPDATE facts SET replaced_by = ?, replaced_at = ? WHERE id = ?")
+        .run(isNew ? id : null, now, factId);
+      return { id, gone: fact.content };
+    })();
+    if (result?.gone !== undefined) this.noteDeparture({ userId, content: result.gone });
+    return result?.id ?? null;
+  }
+
+  /**
+   * Put a replaced fact back, hiding what stands in its place now. False if it
+   * isn't kept any more, or the same fact is already back.
+   */
+  async restoreFact(userId: string, factId: string): Promise<boolean> {
+    this.refuseWhilePending();
+    const now = new Date().toISOString();
+    const result = this.db.transaction(() => {
+      const fact = this.db
+        .prepare(
+          `SELECT f.owner, f.key, f.replaced_by FROM facts f JOIN owners o ON o.id = f.owner
+           WHERE o.user_id = ? AND f.id = ? AND f.replaced_at >= ?`
+        )
+        .get(userId, factId, expiryCutoff()) as
+        | { owner: number; key: string; replaced_by: string | null }
+        | undefined;
+      if (!fact) return null;
+      const same = this.db
+        .prepare("SELECT 1 FROM facts WHERE owner = ? AND key = ? AND replaced_at IS NULL")
+        .get(fact.owner, fact.key);
+      if (same) return null;
+      // Corrected more than once: the last one in the chain is the one shown now.
+      const step = this.db.prepare(
+        "SELECT id, content, replaced_by, replaced_at FROM facts WHERE id = ? AND owner = ?"
+      );
+      const seen = new Set<string>();
+      let next = fact.replaced_by;
+      let current: { id: string; content: string } | undefined;
+      while (next !== null && !seen.has(next)) {
+        seen.add(next);
+        const row = step.get(next, fact.owner) as
+          | { id: string; content: string; replaced_by: string | null; replaced_at: string | null }
+          | undefined;
+        if (!row) break;
+        if (row.replaced_at === null) {
+          current = row;
+          break;
+        }
+        next = row.replaced_by;
+      }
+      if (current) {
+        this.db
+          .prepare("UPDATE facts SET replaced_by = ?, replaced_at = ? WHERE id = ?")
+          .run(factId, now, current.id);
+      }
+      this.db
+        .prepare("UPDATE facts SET replaced_by = NULL, replaced_at = NULL, confirmed_at = ? WHERE id = ?")
+        .run(now, factId);
+      return { gone: current?.content };
+    })();
+    if (!result) return false;
+    if (result.gone !== undefined) this.noteDeparture({ userId, content: result.gone });
+    return true;
+  }
+
+  /**
+   * Delete one replaced fact now, and nothing else: what it had replaced is
+   * passed on to what replaced it. False if it isn't kept any more.
+   */
+  async deleteReplacedFact(userId: string, factId: string): Promise<boolean> {
+    this.refuseWhilePending();
+    const gone = this.db.transaction(() => {
+      const fact = this.db
+        .prepare(
+          `SELECT f.owner, f.content, f.replaced_by FROM facts f JOIN owners o ON o.id = f.owner
+           WHERE o.user_id = ? AND f.id = ? AND f.replaced_at >= ?`
+        )
+        .get(userId, factId, expiryCutoff()) as
+        | { owner: number; content: string; replaced_by: string | null }
+        | undefined;
+      if (!fact) return null;
+      this.db
+        .prepare("UPDATE facts SET replaced_by = ? WHERE owner = ? AND replaced_by = ?")
+        .run(fact.replaced_by, fact.owner, factId);
+      this.db.prepare("DELETE FROM facts WHERE id = ?").run(factId);
+      return fact.content;
+    })();
+    if (gone === null) return false;
+    this.noteDeparture({ userId, content: gone });
+    return true;
+  }
+
+  /** The household memory, as the integration last reported it; null until it has. */
+  household(): Household | null {
+    const value = this.db.prepare("SELECT value FROM meta WHERE key = ?").pluck().get(HOUSEHOLD_KEY);
+    return typeof value === "string" ? (JSON.parse(value) as Household) : null;
+  }
+
+  setHousehold(household: Household): void {
+    this.db
+      .prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value")
+      .run(HOUSEHOLD_KEY, JSON.stringify({ userId: household.userId, sharedMemory: household.sharedMemory }));
+  }
+
   async listUsers(): Promise<string[]> {
     this.refuseWhilePending();
     return this.db
@@ -239,8 +438,7 @@ export class SqliteMemoryStore implements IMemoryStore {
   }
 
   async removeExpired(): Promise<number> {
-    const before = new Date(Date.now() - REPLACED_FACT_DAYS * 24 * 60 * 60 * 1000).toISOString();
-    return this.db.prepare("DELETE FROM facts WHERE replaced_at < ?").run(before).changes;
+    return this.db.prepare("DELETE FROM facts WHERE replaced_at < ?").run(expiryCutoff()).changes;
   }
 
   mark(): number {
@@ -265,7 +463,7 @@ export class SqliteMemoryStore implements IMemoryStore {
    * it happened are written together, so an interrupted import leaves nothing
    * behind and can simply run again.
    */
-  importFacts(facts: ImportedFact[]): ImportRecord {
+  importFacts(facts: ImportedFact[], startedFresh = false): ImportRecord {
     const record = this.db.transaction(() => {
       if (this.importRecord()) throw new Error("The earlier memories were already imported");
       const users = new Set<string>();
@@ -286,6 +484,7 @@ export class SqliteMemoryStore implements IMemoryStore {
         users: users.size,
         facts: added,
         duplicates: facts.length - added,
+        ...(startedFresh ? { startedFresh: true as const } : {}),
       };
       this.db.prepare("INSERT INTO meta (key, value) VALUES (?, ?)").run(IMPORT_KEY, JSON.stringify(done));
       return done;
@@ -317,6 +516,20 @@ export class SqliteMemoryStore implements IMemoryStore {
     if (this.importPending) {
       throw new Error("Your earlier memories have not been moved to the new memory yet, so it can't be used");
     }
+  }
+
+  private liveFact(
+    userId: string,
+    factId: string
+  ): { owner: number; key: string; content: string; category: FactCategory; confidence: number } | undefined {
+    return this.db
+      .prepare(
+        `SELECT f.owner, f.key, f.content, f.category, f.confidence FROM facts f JOIN owners o ON o.id = f.owner
+         WHERE o.user_id = ? AND f.id = ? AND f.replaced_at IS NULL`
+      )
+      .get(userId, factId) as
+      | { owner: number; key: string; content: string; category: FactCategory; confidence: number }
+      | undefined;
   }
 
   private ownerOf(userId: string): number {

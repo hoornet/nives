@@ -179,37 +179,58 @@ export async function startShodh(storage: string, binary = SHODH_BINARY): Promis
   throw new Error(`Shodh did not start: ${ended ?? "no answer in time"}`);
 }
 
+export interface MemoryMove {
+  /** Stop trying. */
+  stop(): void;
+  /**
+   * Give up on the earlier memories and use the new memory empty. Their data
+   * stays on disk as long as after a move. False if there was nothing waiting.
+   */
+  startFresh(): Promise<boolean>;
+}
+
 /**
  * Move the memories if that has not happened yet. Returns once they are there
  * or the first try failed; then it goes on trying in the background, with the
- * store closed for changes. The returned function stops that.
+ * store closed for changes.
  */
 export async function moveShodhMemories(
   store: SqliteMemoryStore,
   ha: Pick<HomeAssistantClient, "callService">,
   { shodhUrl, shodhApiKey = "", shodhStorage, retryMs = 600_000, start = startShodh }: MoveOptions
-): Promise<() => void> {
+): Promise<MemoryMove> {
   if (shodhStorage) store.onCleared = () => fs.rm(shodhStorage, { recursive: true, force: true });
   const hasOldData = Boolean(shodhUrl) || (shodhStorage !== undefined && existsSync(shodhStorage));
-  if (store.importRecord() || !hasOldData) return () => {};
+  if (store.importRecord() || !hasOldData) return { stop: () => {}, startFresh: async () => false };
 
   store.importPending = true;
   let timer: NodeJS.Timeout | undefined;
+  let noticeTimer: NodeJS.Timeout | undefined;
+  /** No more tries to move the memories. */
   let stopped = false;
-  const notice = async (service: "create" | "dismiss", text = {}): Promise<boolean> => {
-    try {
-      await ha.callService("persistent_notification", service, undefined, {
-        notification_id: IMPORT_FAILED_NOTIFICATION_ID,
-        ...text,
-      });
-      return true;
-    } catch (err) {
-      console.warn(`[memory] Could not ${service} the Home Assistant notice: ${String(err)}`);
-      return false;
-    }
+  /** Shutting down: nothing more at all. */
+  let closed = false;
+  // One notice call at a time, in order, so a slow "create" can't land after the "dismiss" that follows it.
+  let notices: Promise<unknown> = Promise.resolve();
+  const notice = (service: "create" | "dismiss", text = {}): Promise<boolean> => {
+    const call = notices.then(async () => {
+      try {
+        await ha.callService("persistent_notification", service, undefined, {
+          notification_id: IMPORT_FAILED_NOTIFICATION_ID,
+          ...text,
+        });
+        return true;
+      } catch (err) {
+        console.warn(`[memory] Could not ${service} the Home Assistant notice: ${String(err)}`);
+        return false;
+      }
+    });
+    notices = call;
+    return call;
   };
   const clearNotice = async () => {
-    if (!(await notice("dismiss")) && !stopped) timer = setTimeout(clearNotice, retryMs);
+    clearTimeout(noticeTimer);
+    if (!(await notice("dismiss")) && !closed) noticeTimer = setTimeout(clearNotice, retryMs);
   };
   let noticed = false;
   const attempt = async () => {
@@ -228,6 +249,7 @@ export async function moveShodhMemories(
       console.log(`[memory] Moved ${moved} facts of ${users} users to the new memory (${duplicates} duplicates)`);
       if (noticed) await clearNotice();
     } catch (err) {
+      if (stopped) return;
       console.warn(`[memory] Could not move the earlier memories, trying again later: ${String(err)}`);
       noticed = true;
       await notice("create", IMPORT_FAILED_MESSAGE);
@@ -235,9 +257,25 @@ export async function moveShodhMemories(
     }
   };
   await attempt();
-  return () => {
+  const stopTrying = () => {
     stopped = true;
     clearTimeout(timer);
+  };
+  return {
+    stop: () => {
+      stopTrying();
+      closed = true;
+      clearTimeout(noticeTimer);
+    },
+    startFresh: async () => {
+      if (!store.importPending) return false;
+      // Written first: if it fails, the memory is still waiting and the tries go on.
+      store.importFacts([], true);
+      stopTrying();
+      console.log("[memory] Started with an empty memory; the earlier memories could not be read");
+      await clearNotice();
+      return true;
+    },
   };
 }
 
