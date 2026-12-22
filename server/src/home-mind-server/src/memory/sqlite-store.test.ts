@@ -180,6 +180,17 @@ describe("SqliteMemoryStore", () => {
       expect(stored()).toEqual(["Prefers 20 °C"]);
     });
 
+    it("deletes every copy of what a fact said, also one that came back since", async () => {
+      const a = await learn("default", "The dog is called Rex");
+      const b = await learn("default", "The dog is called Bruno", [a]);
+      await learn("default", "The dog is called Rex", [b]);
+      await learn("ana", "The dog is called Rex");
+      expect(await store.deleteFact("default", a)).toBe(true);
+      expect(await contents("default")).toEqual([]);
+      expect(stored()).toEqual(["The dog is called Rex"]);
+      expect(await contents("ana")).toEqual(["The dog is called Rex"]);
+    });
+
     it("leaves nothing readable in the file", async () => {
       const id = await learn("default", "Secret word is bumblebee");
       expect(readFileSync(file).includes("bumblebee")).toBe(true);

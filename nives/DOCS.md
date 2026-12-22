@@ -281,17 +281,17 @@ or ask it to forget something.
 
 **The Nives page.** Nives has a page in Home Assistant's sidebar that everyone
 in the house can open. It lists what Nives remembers for the household, and
-anyone can correct a memory there or forget it; people with read-only access to
-Home Assistant can only look. A corrected memory shows what it
+anyone can correct a memory there or forget it. A corrected memory shows what it
 said before, with a button to put that back. Memories replaced in the last 30
 days are listed underneath, where you can also put one back or delete it right
 away, and so are memories someone who wasn't signed in had Nives forget. A code,
 PIN or password an earlier version saved is shown as hidden, so you can forget
 it; like Nives itself, the page recognises these by how they are said. With
 **Shared memory** off, each person also sees the memories Nives keeps only for
-them, and nobody else's. That part needs Home Assistant's Supervisor 2026.10.4
-or newer, which tells the page who is looking; with an older one, the page shows
-the household's memories only. The add-on puts the page in the sidebar once; if
+them, and nobody else's. People with read-only access to Home Assistant can look
+but not change anything. Both need Home Assistant's Supervisor 2026.10.4 or
+newer, which tells the page who is looking; with an older one, the page shows
+the household's memories only, and everyone who opens it can change them. The add-on puts the page in the sidebar once; if
 you don't see it, open the add-on and turn on **Show in sidebar**.
 
 **Upgrading from 2.12 or earlier.** Nives moves your memories to its new

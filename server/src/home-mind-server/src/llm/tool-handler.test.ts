@@ -1853,7 +1853,11 @@ describe("handleToolCall forget_memory — a memory that is no longer in use", (
   let store: SqliteMemoryStore;
   let turns = 0;
 
-  type Result = { success?: boolean; confirmation_required?: boolean; no_match?: boolean; memory_to_forget?: string; message: string };
+  type Result = {
+    success?: boolean; confirmation_required?: boolean; no_match?: boolean; memory_to_forget?: string;
+    suggestions?: string[]; message: string;
+  };
+  const using = async () => (await store.getFacts("user-1")).map((f) => f.content);
   /** One message of the user, in which the model calls the tool. */
   const forget = async (query: string, who: "signed in" | "voice", conversationId = CONV) => {
     const ctx: ToolContext = {
@@ -1884,9 +1888,12 @@ describe("handleToolCall forget_memory — a memory that is no longer in use", (
     expect(await forget(REX, "voice")).toMatchObject({ success: true });
     expect(await kept()).toEqual([REX, "The dog is called Max"]);
 
-    // The words need not be the very same.
+    // In other words it is only suggested: what nobody was just asked about has to be named exactly.
     await learn("Ana likes tea in the morning");
-    const asked = await forget("dog is called Rex", "signed in", "another");
+    expect(await forget("dog is called Rex", "signed in", "another")).toMatchObject({
+      no_match: true, suggestions: [REX, "The dog is called Max"],
+    });
+    const asked = await forget(REX, "signed in", "another");
     expect(asked).toMatchObject({ confirmation_required: true, memory_to_forget: REX, targets: [REX] });
     expect(await kept()).toHaveLength(2);
     expect(await forget(REX, "signed in", "another")).toMatchObject({ success: true, targets: [REX] });
@@ -1902,7 +1909,9 @@ describe("handleToolCall forget_memory — a memory that is no longer in use", (
     clearConfirmation(CONV);
     expect(await forget("dog is called Bruno", "signed in")).toMatchObject({ memory_to_forget: "The dog is called Bruno" });
     clearConfirmation(CONV);
-    expect(await forget("dog is called Rex", "signed in")).toMatchObject({ memory_to_forget: REX });
+    expect(await forget("dog is called Rex", "signed in")).toMatchObject({
+      no_match: true, suggestions: [REX, "The dog is called Bruno"],
+    });
   });
 
   it("stays where it can be put back when nobody signed in asks again", async () => {
@@ -1923,6 +1932,52 @@ describe("handleToolCall forget_memory — a memory that is no longer in use", (
     expect(await kept()).toEqual([REX]);
     expect(await forget(REX, "signed in")).toMatchObject({ confirmation_required: true });
     expect(await kept()).toEqual([REX]);
+  });
+
+  it("leaves no preview behind when the second of two calls says it in other words", async () => {
+    const bruno = "The dog is called Bruno";
+    for (const queries of [[bruno, "dog is called Bruno"], ["dog is called Bruno", bruno]]) {
+      clearConfirmation(CONV);
+      await learn(bruno);
+      await forget(bruno, "signed in");
+      const ctx: ToolContext = { conversationId: CONV, turnId: nextTurn(queries.join()), userId: "user-1", memory: store };
+      await Promise.all(queries.map((query) => handleToolCall(ha, "forget_memory", { query }, ctx)));
+      expect(await using()).toEqual([]);
+      await learn(bruno);
+      expect(await forget(bruno, "signed in")).toMatchObject({ confirmation_required: true });
+      expect(await using()).toEqual([bruno]);
+      await store.clearUserFacts("user-1");
+    }
+  });
+
+  it("is not deleted when the user names another one instead", async () => {
+    const bruno = "The dog is called Bruno";
+    for (const brunoInUse of [false, true]) {
+      clearConfirmation(CONV);
+      await store.hideFact("user-1", await learn(REX));
+      const id = await learn(bruno);
+      if (!brunoInUse) await store.hideFact("user-1", id);
+      expect(await forget(REX, "signed in")).toMatchObject({ confirmation_required: true, memory_to_forget: REX });
+      expect(await forget("dog is called Bruno", "signed in")).toMatchObject(
+        brunoInUse ? { confirmation_required: true, memory_to_forget: bruno } : { no_match: true, suggestions: [bruno, REX] }
+      );
+      expect(await kept()).toContain(REX);
+      await store.clearUserFacts("user-1");
+    }
+  });
+
+  it("is not taken for one in use with another sign, and the other way round", async () => {
+    const [minus, plus] = ["Outside temperature below -5 degrees", "Outside temperature below 5 degrees is normal"];
+    await store.hideFact("user-1", await learn(minus));
+    await learn(plus);
+    expect(await forget("Outside temperature below 5 degrees", "voice")).toMatchObject({ confirmation_required: true, memory_to_forget: plus });
+    clearConfirmation(CONV);
+    expect(await forget("Outside temperature is below -5 degrees", "voice")).toMatchObject({ no_match: true, suggestions: [minus, plus] });
+  });
+
+  it("never suggests a code that is still kept", async () => {
+    await learn("The alarm is an Ajax", [await learn("The alarm code is 4711")]);
+    expect(JSON.stringify(await forget("alarm code", "voice"))).not.toContain("4711");
   });
 
   it("is known by its text when a newer one took its place, in any conversation", async () => {

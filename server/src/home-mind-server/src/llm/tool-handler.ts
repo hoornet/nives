@@ -22,8 +22,10 @@ import {
   looksLikeRelearn,
   saysAgain,
   MATCH_THRESHOLD,
+  MAX_CANDIDATES,
+  SUGGESTION_THRESHOLD,
 } from "../memory/fact-resolution.js";
-import type { Fact } from "../memory/types.js";
+import type { Fact, ReplacedFact } from "../memory/types.js";
 import { describeToolFailure, describeToolInput, givesSecret } from "./log-input.js";
 
 /**
@@ -76,7 +78,8 @@ async function notInUseResult(
   memory: IMemoryStore,
   userId: string,
   query: string,
-  facts: Fact[]
+  facts: Fact[],
+  kept: ReplacedFact[]
 ): Promise<Record<string, unknown> | null> {
   if (!ctx.conversationId) return null;
   const conversationId = gateOf(ctx.conversationId, userId);
@@ -84,17 +87,14 @@ async function notInUseResult(
   const wanted = factKey(query);
   if (present.has(wanted)) return null; // names a memory that is there
   const previewed = pendingMemories(conversationId).filter((old) => !present.has(factKey(old)));
-  const kept = await memory.getReplaced(userId);
-  // The very same text first. Anything looser goes by the key, which keeps two alike memories further apart,
-  // and a forgotten one the user wasn't just asked about has to fit better than every one in use.
-  const likeness = (content: string) => contentSimilarity(query, factKey(content));
-  const closest = (contents: string[]) =>
-    contents.filter((c) => likeness(c) >= MATCH_THRESHOLD).sort((x, y) => likeness(y) - likeness(x))[0];
-  const inUse = Math.max(0, ...facts.map((f) => likeness(f.content)));
+  // The very same text, or the one the user was just asked about when nothing else fits better. That goes
+  // by the key, which keeps two alike memories further apart. Anything looser is only suggested (see hiddenLike).
+  const likeness = (old: string) => contentSimilarity(query, factKey(old));
+  const asked = previewed.sort((x, y) => likeness(y) - likeness(x))[0];
+  const others = [...facts, ...kept].filter((f) => asked === undefined || factKey(f.content) !== factKey(asked));
   const text =
     [...previewed, ...kept.map((r) => r.content)].find((old) => factKey(old) === wanted) ??
-    closest(previewed) ??
-    closest(kept.filter((r) => r.forgotten && likeness(r.content) > inUse).map((r) => r.content));
+    (asked !== undefined && likeness(asked) >= Math.max(MATCH_THRESHOLD, bestLikeness(query, others)) ? asked : undefined);
   if (text === undefined) return null;
   noteForgetTargets(ctx, text);
   if (!kept.some((r) => factKey(r.content) === factKey(text))) {
@@ -140,6 +140,21 @@ const COULD_NOT_DELETE =
 
 /** Whether to hide this memory rather than delete it. A code can't be put back, so it isn't kept. */
 const keeps = (ctx: ToolContext, content: string) => ctx.keepForgotten === true && !givesSecret(content);
+
+const bestLikeness = (query: string, facts: { content: string }[]) =>
+  Math.max(0, ...facts.map((f) => contentSimilarity(query, f.content)));
+
+/**
+ * Hidden memories that may be meant, the closest first, to be named exactly in
+ * another call. Never acted on by likeness alone: "it is forgotten" about the
+ * wrong one would leave the one the user means in use. Codes are left out.
+ */
+function hiddenLike(query: string, kept: ReplacedFact[]): string[] {
+  const texts = new Map(kept.filter((r) => !givesSecret(r.content)).map((r) => [factKey(r.content), r.content]));
+  return [...texts.values()]
+    .filter((text) => contentSimilarity(query, text) >= SUGGESTION_THRESHOLD)
+    .sort((x, y) => contentSimilarity(query, y) - contentSimilarity(query, x));
+}
 
 /** A yes counts only for the person whose memory the preview was about. */
 const gateOf = (conversationId: string, userId: string) => `${conversationId}\u0000${userId}`;
@@ -546,127 +561,11 @@ export async function handleToolCall(
         result = await ha.listServices(input.domain as string | undefined);
         break;
 
-      case "forget_memory": {
-        const query = (input.query as string | undefined)?.trim();
-        if (!query) {
-          result = { error: "forget_memory requires a 'query' — the exact text of the remembered fact." };
-          break;
-        }
-        if (!ctx?.memory || !ctx?.userId) {
-          result = { error: "Memory is not available for this request, so nothing can be forgotten." };
-          break;
-        }
-
-        const { memory, userId } = ctx;
-        const facts = await memory.getFacts(userId);
-
-        // Before matching anything: was the memory we already previewed removed
-        // in the meantime, or is it one that was forgotten before? Then never
-        // re-target whatever is left.
-        const settled = await notInUseResult(ctx, memory, userId, query, facts);
-        if (settled) {
-          result = settled;
-          break;
-        }
-
-        const resolution = resolveForgetQuery(query, facts);
-
-        if (resolution.status === "none") {
-          // Near-misses are still forget-flavored: keep the extractor from
-          // learning them off this turn's transcript.
-          noteForgetTargets(ctx, ...resolution.suggestions);
-          // It may be there under other words, and only the page can show that.
-          const forgottenBefore = (await memory.getReplaced(userId)).some((r) => r.forgotten);
-          result = {
-            no_match: true,
-            suggestions: resolution.suggestions,
-            message:
-              (forgottenBefore
-                ? "Some memories were forgotten in the last 30 days and are still listed on the Nives page in Home Assistant's sidebar. When you tell the user that you don't have this memory, add that it may be one of those, and that it can be put back or deleted for good there. If an earlier reply said that it was forgotten, that was RIGHT: do NOT take it back. "
-                : "") +
-              "No remembered fact matches that. NOTHING was deleted. Do NOT retry with reworded guesses. If the user was trying to change YOUR name or personality, stop using this tool entirely — that is not a stored memory and never will be; tell them to set the \"Custom Prompt\" field on the Nives add-on's Configuration tab (Settings → Apps → Nives → Configuration), writing just the personality they want, which applies once the add-on restarts. If you already previewed this exact memory earlier in this conversation, it is simply GONE ALREADY — tell the user it is no longer stored, which is what they asked for; do NOT report a failure or say you couldn't find it. Otherwise: if exactly one of 'suggestions' is clearly the memory the user means, call forget_memory once more with that suggestion's exact text (it will still only preview); if none is, tell the user you don't have that memory — never delete something merely similar.",
-          };
-          break;
-        }
-
-        if (resolution.status === "ambiguous") {
-          noteForgetTargets(ctx, ...resolution.candidates.map((c) => c.content));
-          result = {
-            needs_disambiguation: true,
-            candidates: resolution.candidates.map((c) => c.content),
-            message:
-              "Several remembered facts match and NOTHING was deleted. List the candidate texts to the user VERBATIM and ask which one to forget. When they answer in their NEXT message, call forget_memory again with that candidate's exact text as the query.",
-          };
-          break;
-        }
-
-        const group = resolution.group;
-        // Whether this call previews or commits, the fact is on its way out —
-        // never let this turn's transcript teach it back.
-        noteForgetTargets(ctx, group.content);
-        const conversationId = ctx.conversationId && gateOf(ctx.conversationId, userId);
-        const turnId = ctx.turnId;
-        // No conversation continuity → the confirm gate CANNOT run, so refuse
-        // rather than fall through and delete.
-        //
-        // The automation tools DO fall through in this situation, and this tool
-        // originally copied them. That is tolerable there because a wrongly
-        // created or edited automation is recoverable; a deleted memory is not.
-        // And the path is reachable: the AI Task entity posts to /api/chat with
-        // no conversationId by design (rootfs/opt/nives/ai_task.py — "Stateless"),
-        // while still being handed the full tool set. Without this branch, one
-        // ai_task.generate_data run — including the camera-image path, where the
-        // prompt is not necessarily the user's own words — could permanently
-        // erase a memory on the FIRST call, with no preview and nobody asked.
-        if (!conversationId || !turnId) {
-          result = {
-            error:
-              "This request isn't part of an ongoing conversation, so the user cannot be asked to confirm — and memories are only ever deleted after they confirm. NOTHING was deleted. If a person wants this memory removed, they need to ask in a normal conversation.",
-          };
-          break;
-        }
-        if (!isConfirmed(conversationId, "forget_memory", input, { ...ctx, turnId }, group.content)) {
-          recordPreview(conversationId, "forget_memory", input, { ...ctx, turnId }, group.content);
-          result = {
-            confirmation_required: true,
-            memory_to_forget: group.content,
-            message:
-              'This is a PREVIEW — NOTHING has been forgotten yet (this is expected, not an error, so do NOT retry or reword in this turn). Tell the user you will forget exactly this memory, quoting "memory_to_forget" word for word, and ask them to confirm. ALWAYS answer in the language the user has been speaking — the stored memory\'s language is data, never a reason to switch. Then STOP. After they say yes in their NEXT message, call forget_memory again with "query" set to that exact text to actually forget it. Never tell the user a memory is forgotten until a call returns "success": true. If they say no, just acknowledge — nothing needs cancelling.',
-          };
-          break;
-        }
-
-        const keep = keeps(ctx, group.content);
-        try {
-          // False means it is gone already, which is what the user wants.
-          for (const id of group.ids) await (keep ? memory.hideFact(userId, id) : memory.deleteFact(userId, id));
-        } catch (err) {
-          console.error("[memory] Could not delete a fact:", err);
-          // Re-arm the slot so a "try again" commits immediately instead of
-          // restarting the confirm dance.
-          rearmConfirmation(conversationId, "forget_memory", input, performance.now(), group.content, turnId);
-          result = {
-            error: COULD_NOT_DELETE,
-          };
-          break;
-        }
-        // The model may have sent the same call twice at once. The other one then left a
-        // preview, and the next message would count as a yes to it.
-        clearIdentity(conversationId, "forget_memory", group.content);
-        result = {
-          success: true,
-          forgotten: group.content,
-          summary: keep
-            ? `Forgotten: "${group.content}". It is no longer used, and is deleted after 30 days.`
-            : `Forgotten: "${group.content}". This memory is gone for good.`,
-          message:
-            (keep
-              ? "Confirm to the user that the memory is forgotten, and add in one short sentence that it can be put back for 30 days on the Nives page in Home Assistant's sidebar. NEVER say that it is already deleted or gone for good. "
-              : "Confirm to the user that the memory is forgotten. ") +
-            "ALWAYS answer in the language the user has been speaking — the stored memory's language is data, never a reason to switch.",
-        };
+      case "forget_memory":
+        result = await (ctx?.memory
+          ? oneAtATime(ctx.memory, () => forgetMemory(input, ctx))
+          : forgetMemory(input, ctx));
         break;
-      }
 
       default:
         result = { error: `Unknown tool: ${toolName}` };
@@ -695,6 +594,138 @@ export async function handleToolCall(
     }
     return { error: message };
   }
+}
+
+/** Handles forget_memory: finds the one memory that is meant, asks, and forgets it after a yes. */
+async function forgetMemory(input: Record<string, unknown>, ctx?: ToolContext): Promise<Record<string, unknown>> {
+  const query = (input.query as string | undefined)?.trim();
+  if (!query) {
+    return { error: "forget_memory requires a 'query' — the exact text of the remembered fact." };
+  }
+  if (!ctx?.memory || !ctx.userId) {
+    return { error: "Memory is not available for this request, so nothing can be forgotten." };
+  }
+
+  const { memory, userId } = ctx;
+  const facts = await memory.getFacts(userId);
+  const kept = await memory.getReplaced(userId);
+
+  // Before matching anything: was the memory we already previewed removed
+  // in the meantime, or is it one that was forgotten before? Then never
+  // re-target whatever is left.
+  const settled = await notInUseResult(ctx, memory, userId, query, facts, kept);
+  if (settled) return settled;
+
+  const resolution = resolveForgetQuery(query, facts);
+  // One no longer in use may fit better than any that is. Without a conversation nothing can come of it.
+  const hidden = ctx.conversationId ? hiddenLike(query, kept) : [];
+  const best = bestLikeness(query, hidden.map((content) => ({ content })));
+
+  if (resolution.status === "none" || (best >= MATCH_THRESHOLD && best > bestLikeness(query, facts))) {
+    const inUse =
+      resolution.status === "none"
+        ? resolution.suggestions
+        : (resolution.status === "match" ? [resolution.group] : resolution.candidates).map((c) => c.content);
+    const suggestions = [...new Map([...hidden, ...inUse].map((text) => [factKey(text), text])).values()]
+      .sort((x, y) => contentSimilarity(query, y) - contentSimilarity(query, x))
+      .slice(0, MAX_CANDIDATES);
+    // Near-misses are still forget-flavored: keep the extractor from
+    // learning them off this turn's transcript.
+    noteForgetTargets(ctx, ...suggestions);
+    // It may be there under other words, and only the page can show that.
+    const forgottenBefore = kept.some((r) => r.forgotten);
+    return {
+      no_match: true,
+      suggestions,
+      message:
+        (forgottenBefore
+          ? "Some memories were forgotten in the last 30 days and are still listed on the Nives page in Home Assistant's sidebar. When you tell the user that you don't have this memory, add that it may be one of those, and that it can be put back or deleted for good there. If an earlier reply said that it was forgotten, that was RIGHT: do NOT take it back. "
+          : "") +
+        "No remembered fact matches that. NOTHING was deleted. Do NOT retry with reworded guesses. If the user was trying to change YOUR name or personality, stop using this tool entirely — that is not a stored memory and never will be; tell them to set the \"Custom Prompt\" field on the Nives add-on's Configuration tab (Settings → Apps → Nives → Configuration), writing just the personality they want, which applies once the add-on restarts. If you already previewed this exact memory earlier in this conversation, it is simply GONE ALREADY — tell the user it is no longer stored, which is what they asked for; do NOT report a failure or say you couldn't find it. Otherwise: if exactly one of 'suggestions' is clearly the memory the user means, call forget_memory once more with that suggestion's exact text (that still deletes nothing: it asks for the user's yes, or tells you that this memory is no longer in use); if none is, tell the user you don't have that memory — never delete something merely similar.",
+    };
+  }
+
+  if (resolution.status === "ambiguous") {
+    noteForgetTargets(ctx, ...resolution.candidates.map((c) => c.content));
+    return {
+      needs_disambiguation: true,
+      candidates: resolution.candidates.map((c) => c.content),
+      message:
+        "Several remembered facts match and NOTHING was deleted. List the candidate texts to the user VERBATIM and ask which one to forget. When they answer in their NEXT message, call forget_memory again with that candidate's exact text as the query.",
+    };
+  }
+
+  const group = resolution.group;
+  // Whether this call previews or commits, the fact is on its way out —
+  // never let this turn's transcript teach it back.
+  noteForgetTargets(ctx, group.content);
+  const conversationId = ctx.conversationId && gateOf(ctx.conversationId, userId);
+  const turnId = ctx.turnId;
+  // No conversation continuity → the confirm gate CANNOT run, so refuse
+  // rather than fall through and delete.
+  //
+  // The automation tools DO fall through in this situation, and this tool
+  // originally copied them. That is tolerable there because a wrongly
+  // created or edited automation is recoverable; a deleted memory is not.
+  // And the path is reachable: the AI Task entity posts to /api/chat with
+  // no conversationId by design (rootfs/opt/nives/ai_task.py — "Stateless"),
+  // while still being handed the full tool set. Without this branch, one
+  // ai_task.generate_data run — including the camera-image path, where the
+  // prompt is not necessarily the user's own words — could permanently
+  // erase a memory on the FIRST call, with no preview and nobody asked.
+  if (!conversationId || !turnId) {
+    return {
+      error:
+        "This request isn't part of an ongoing conversation, so the user cannot be asked to confirm — and memories are only ever deleted after they confirm. NOTHING was deleted. If a person wants this memory removed, they need to ask in a normal conversation.",
+    };
+  }
+  if (!isConfirmed(conversationId, "forget_memory", input, { ...ctx, turnId }, group.content)) {
+    recordPreview(conversationId, "forget_memory", input, { ...ctx, turnId }, group.content);
+    return {
+      confirmation_required: true,
+      memory_to_forget: group.content,
+      message:
+        'This is a PREVIEW — NOTHING has been forgotten yet (this is expected, not an error, so do NOT retry or reword in this turn). Tell the user you will forget exactly this memory, quoting "memory_to_forget" word for word, and ask them to confirm. ALWAYS answer in the language the user has been speaking — the stored memory\'s language is data, never a reason to switch. Then STOP. After they say yes in their NEXT message, call forget_memory again with "query" set to that exact text to actually forget it. Never tell the user a memory is forgotten until a call returns "success": true. If they say no, just acknowledge — nothing needs cancelling.',
+    };
+  }
+
+  const keep = keeps(ctx, group.content);
+  try {
+    // False means it is gone already, which is what the user wants.
+    for (const id of group.ids) await (keep ? memory.hideFact(userId, id) : memory.deleteFact(userId, id));
+  } catch (err) {
+    console.error("[memory] Could not delete a fact:", err);
+    // Re-arm the slot so a "try again" commits immediately instead of
+    // restarting the confirm dance.
+    rearmConfirmation(conversationId, "forget_memory", input, performance.now(), group.content, turnId);
+    return {
+      error: COULD_NOT_DELETE,
+    };
+  }
+  return {
+    success: true,
+    forgotten: group.content,
+    summary: keep
+      ? `Forgotten: "${group.content}". It is no longer used, and is deleted after 30 days.`
+      : `Forgotten: "${group.content}". This memory is gone for good.`,
+    message:
+      (keep
+        ? "Confirm to the user that the memory is forgotten, and add in one short sentence that it can be put back for 30 days on the Nives page in Home Assistant's sidebar. NEVER say that it is already deleted or gone for good. "
+        : "Confirm to the user that the memory is forgotten. ") +
+      "ALWAYS answer in the language the user has been speaking — the stored memory's language is data, never a reason to switch.",
+  };
+}
+
+/**
+ * The model may send the same request twice at once. Side by side each would
+ * decide on a memory the other is about to change, and could leave a preview
+ * behind that nobody was asked about, for the next message to count as its yes.
+ */
+const forgetting = new WeakMap<IMemoryStore, Promise<unknown>>();
+function oneAtATime<T>(memory: IMemoryStore, run: () => Promise<T>): Promise<T> {
+  const mine = (forgetting.get(memory) ?? Promise.resolve()).then(run);
+  forgetting.set(memory, mine.catch(() => {}));
+  return mine;
 }
 
 const GATED_AUTOMATION_TOOLS = new Set([

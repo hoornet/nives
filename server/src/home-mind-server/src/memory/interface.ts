@@ -21,8 +21,9 @@ export interface IMemoryStore {
   /** Store one typed-in fact; null if it was already there. */
   addFactIfNew(userId: string, content: string, category: FactCategory): Promise<string | null>;
   /**
-   * Delete a fact, in use or hidden, and the earlier versions it replaced. False
-   * means there is no such fact; a delete that failed throws.
+   * Delete a fact, in use or hidden, with every copy of it and the earlier
+   * versions they replaced. False means there is no such fact; a delete that
+   * failed throws.
    */
   deleteFact(userId: string, factId: string): Promise<boolean>;
   /**

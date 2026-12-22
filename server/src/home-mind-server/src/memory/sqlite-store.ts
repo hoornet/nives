@@ -218,7 +218,8 @@ export class SqliteMemoryStore implements IMemoryStore {
   async deleteFact(userId: string, factId: string): Promise<boolean> {
     this.refuseWhilePending();
     return this.db.transaction(() => {
-      // Also one that was hidden since it was looked up: it was to go for good.
+      // Also one that was hidden since it was looked up, and every copy of what it
+      // said, in use or not: it was to go for good.
       const fact = this.db
         .prepare(
           `SELECT f.owner, f.key FROM facts f JOIN owners o ON o.id = f.owner
@@ -226,7 +227,8 @@ export class SqliteMemoryStore implements IMemoryStore {
         )
         .get(userId, factId) as { owner: number; key: string } | undefined;
       if (!fact) return false;
-      this.deleteWithHistory(userId, fact.owner, [factId, ...this.replacedIds(fact.owner, fact.key)]);
+      const copies = this.db.prepare("SELECT id FROM facts WHERE owner = ? AND key = ?").pluck();
+      this.deleteWithHistory(userId, fact.owner, copies.all(fact.owner, fact.key) as string[]);
       return true;
     })();
   }
