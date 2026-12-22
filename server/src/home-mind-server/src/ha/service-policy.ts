@@ -290,6 +290,9 @@ function hasLinkMarkup(text: string): boolean {
   return readings.some((text) => LINK_MARKUP.test(text));
 }
 
+/** The longest text with templates that is checked: each quoted text in it is one more reading. */
+const MAX_TEMPLATED_LENGTH = 4000;
+
 /** The fields of a notification call the assistant may fill. `target` is checked on its own. */
 const NOTIFY_FIELDS: ReadonlySet<string> = new Set(["message", "title", "data", "target", "entity_id"]);
 
@@ -406,6 +409,9 @@ export function notifyRefusal(
       `A notification is sent exactly as written, so a template in it is not filled in. Look the ` +
       `value up first, then write it into the text.`
     );
+  }
+  if (texts.some((text) => text.length > MAX_TEMPLATED_LENGTH && TEMPLATE.test(text))) {
+    return `A notification with templates can have at most ${MAX_TEMPLATED_LENGTH} characters. Make it shorter.`;
   }
   if (texts.some(hasLinkMarkup)) {
     return (

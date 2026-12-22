@@ -236,6 +236,14 @@ describe("notifyRefusal", () => {
     }
   });
 
+  it("takes a long report in an automation, up to a limit when it has templates", () => {
+    const inAutomation = (message: string) => notifyRefusal("mobile_app_phone", { message }, undefined, true);
+    const line = "Living room: {{ states('sensor.living_room_temperature') }} °C\n";
+    expect(inAutomation(line.repeat(60))).toBeNull();
+    expect(inAutomation(line.repeat(80))).toMatch(/at most 4000 characters/);
+    expect(inAutomation("A plain line of text.\n".repeat(400))).toBeNull();
+  });
+
   it("takes ordinary templates in an automation, and none that finish a hidden link", () => {
     const inAutomation = (message: string) => notifyRefusal("mobile_app_phone", { message, title: message }, undefined, true);
     for (const message of [
