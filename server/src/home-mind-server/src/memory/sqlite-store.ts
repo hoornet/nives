@@ -12,6 +12,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
+import { givesSecret } from "../llm/log-input.js";
 import { factKey } from "./fact-resolution.js";
 import { selectFacts } from "./fact-selection.js";
 import type { FactSource, IMemoryStore } from "./interface.js";
@@ -184,7 +185,7 @@ export class SqliteMemoryStore implements IMemoryStore {
       // A replacement that said what another fact already said is not linked to
       // that one: putting the old one back or forgetting it must leave it alone.
       const hide = this.db.prepare(
-        `UPDATE facts SET replaced_by = @by, replaced_at = @now
+        `UPDATE facts SET replaced_by = @by, replaced_at = @now, forgotten = 0
          WHERE id = @old AND id <> @id AND owner = @owner AND replaced_at IS NULL`
       );
       return facts.map((fact) => {
@@ -241,17 +242,19 @@ export class SqliteMemoryStore implements IMemoryStore {
         .prepare("UPDATE facts SET replaced_by = NULL, replaced_at = ?, forgotten = 1 WHERE id = ?")
         .run(new Date().toISOString(), factId);
       // Its earlier versions stay as they are, but may not be learned back either.
-      return this.db
+      const versions = this.db
         .prepare(
           `WITH RECURSIVE gone(id) AS (
              SELECT ?
              UNION
              SELECT f.id FROM facts f JOIN gone ON f.replaced_by = gone.id
            )
-           SELECT f.content FROM facts f JOIN gone ON gone.id = f.id`
+           SELECT f.id, f.content FROM facts f JOIN gone ON gone.id = f.id`
         )
-        .pluck()
-        .all(factId) as string[];
+        .all(factId) as { id: string; content: string }[];
+      // A code can't be put back, so it isn't kept either.
+      for (const { id, content } of versions) if (givesSecret(content)) this.takeOut(id);
+      return versions.map(({ content }) => content);
     })();
     for (const content of gone) this.noteDeparture({ userId, content });
     return gone.length > 0;
@@ -348,7 +351,7 @@ export class SqliteMemoryStore implements IMemoryStore {
       });
       // Landed on a fact that was already there: not linked, as in addFacts.
       this.db
-        .prepare("UPDATE facts SET replaced_by = ?, replaced_at = ? WHERE id = ?")
+        .prepare("UPDATE facts SET replaced_by = ?, replaced_at = ?, forgotten = 0 WHERE id = ?")
         .run(isNew ? id : null, now, factId);
       return { id, gone: fact.content };
     })();
@@ -385,30 +388,31 @@ export class SqliteMemoryStore implements IMemoryStore {
   }
 
   /**
-   * Delete one replaced or forgotten fact now, and nothing else: what it had
-   * replaced is passed on to what replaced it. False if it isn't kept any more.
+   * Delete one hidden fact now. A forgotten one goes with its earlier versions,
+   * like one that is deleted as it is forgotten. Of a replaced one nothing else
+   * goes: what it had replaced is passed on to what replaced it. False if it
+   * isn't kept any more.
    */
   async deleteReplacedFact(userId: string, factId: string): Promise<boolean> {
     this.refuseWhilePending();
-    const gone = this.db.transaction(() => {
+    return this.db.transaction(() => {
       const fact = this.db
         .prepare(
-          `SELECT f.owner, f.content, f.replaced_by FROM facts f JOIN owners o ON o.id = f.owner
+          `SELECT f.owner, f.content, f.forgotten FROM facts f JOIN owners o ON o.id = f.owner
            WHERE o.user_id = ? AND f.id = ? AND f.replaced_at >= ?`
         )
         .get(userId, factId, expiryCutoff()) as
-        | { owner: number; content: string; replaced_by: string | null }
+        | { owner: number; content: string; forgotten: number }
         | undefined;
-      if (!fact) return null;
-      this.db
-        .prepare("UPDATE facts SET replaced_by = ? WHERE owner = ? AND replaced_by = ?")
-        .run(fact.replaced_by, fact.owner, factId);
-      this.db.prepare("DELETE FROM facts WHERE id = ?").run(factId);
-      return fact.content;
+      if (!fact) return false;
+      if (fact.forgotten === 1) {
+        this.deleteWithHistory(userId, fact.owner, [factId]);
+      } else {
+        this.takeOut(factId);
+        this.noteDeparture({ userId, content: fact.content });
+      }
+      return true;
     })();
-    if (gone === null) return false;
-    this.noteDeparture({ userId, content: gone });
-    return true;
   }
 
   /** The household memory, as the integration last reported it; null until it has. */
@@ -625,6 +629,14 @@ export class SqliteMemoryStore implements IMemoryStore {
       .prepare("SELECT id FROM facts WHERE owner = ? AND key = ? AND replaced_at IS NOT NULL")
       .pluck()
       .all(owner, key) as string[];
+  }
+
+  /** Delete one version from a chain of corrections; what it had replaced is passed on to what replaced it. */
+  private takeOut(id: string): void {
+    this.db
+      .prepare("UPDATE facts SET replaced_by = (SELECT replaced_by FROM facts WHERE id = @id) WHERE replaced_by = @id")
+      .run({ id });
+    this.db.prepare("DELETE FROM facts WHERE id = ?").run(id);
   }
 
   /** Delete facts and, back through every correction, what they replaced. */

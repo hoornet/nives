@@ -357,6 +357,40 @@ describe("SqliteMemoryStore", () => {
       expect(stored()).toEqual([]);
     });
 
+    it("goes with its earlier versions when it is deleted at once on the page", async () => {
+      const a = await learn("default", "Heating at 22 degrees");
+      const b = await learn("default", "Heating at 21 degrees", [a]);
+      const c = await learn("default", "Heating at 20 degrees", [b]);
+      await store.hideFact("default", c);
+      const mark = store.mark();
+      expect(await store.deleteReplacedFact("default", c)).toBe(true);
+      expect(stored()).toEqual([]);
+      expect(store.goneSince("default", mark)).toHaveLength(3);
+    });
+
+    it("keeps no code an earlier version gave, and the other versions stay in line", async () => {
+      const a = await learn("default", "The front door has a lock");
+      const b = await learn("default", "The front door code is 4711", [a]);
+      const c = await learn("default", "The front door has a new keypad", [b]);
+      const mark = store.mark();
+      await store.hideFact("default", c);
+      expect(stored()).toEqual(["The front door has a lock", "The front door has a new keypad"]);
+      expect(readFileSync(file).includes("4711")).toBe(false);
+      expect(store.goneSince("default", mark)).toContain("The front door code is 4711");
+      expect(await store.restoreFact("default", c)).toBe(true);
+      expect(await store.getReplaced("default")).toEqual([expect.objectContaining({ id: a, replacedById: c })]);
+    });
+
+    it("is not called forgotten when it is replaced after an older version put it back", async () => {
+      const ids = [await learn("default", "Heating at 22 degrees"), await learn("default", "Ana likes tea")];
+      const db = new Database(file); // 2.14 doesn't know the column, so it leaves it as it was
+      db.exec("UPDATE facts SET forgotten = 1");
+      db.close();
+      await learn("default", "Heating at 20 degrees", [ids[0]!]);
+      await store.correctFact("default", ids[1]!, "Ana likes coffee");
+      expect((await store.getReplaced("default")).map((r) => r.forgotten)).toEqual([false, false]);
+    });
+
     it("works in a file from before it could, which an older version can still open", async () => {
       store.close();
       const db = new Database(file);

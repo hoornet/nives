@@ -260,13 +260,14 @@ or ask it to forget something.
 - **A forgotten memory is deleted at once**, with its earlier versions, when you
   ask in the app or on the dashboard. Backups made before that still hold it, and
   the conversation in which you said it is kept for about a day, like any other.
-- **What someone has Nives forget by voice can be put back.** Nives can't tell who
-  is speaking at a voice satellite. It takes the memory out of use and keeps it
-  for 30 days on the Nives page, where you can put it back or delete it right
-  away. You can also ask Nives in the app or on the dashboard to delete it for
-  good. The same goes for anyone else who isn't signed in to Home Assistant. A
-  tablet on the wall counts as whoever is signed in on it. A door, alarm or Wi-Fi
-  code, PIN or password Nives recognises is deleted at once, whoever asks.
+- **What someone has Nives forget by voice can be put back.** Nives can't tell
+  who is speaking at a voice satellite. It takes the memory out of use and keeps
+  it for 30 days on the Nives page, where you can put it back or delete it right
+  away, with its earlier versions. You can also ask Nives in the app or on the
+  dashboard to delete it for good. The same goes for anyone else who isn't
+  signed in to Home Assistant. A tablet on the wall counts as whoever is signed
+  in on it. A door, alarm or Wi-Fi code, PIN or password Nives recognises is
+  deleted at once, whoever asks.
 - **Anyone who can talk to Nives can hear what it remembers**, at a voice
   satellite as much as in the app, and can teach it something new or ask it to
   forget something. With **Shared memory** off, people signed in to Home
@@ -291,8 +292,9 @@ it; like Nives itself, the page recognises these by how they are said. With
 them, and nobody else's. People with read-only access to Home Assistant can look
 but not change anything. Both need Home Assistant's Supervisor 2026.10.4 or
 newer, which tells the page who is looking; with an older one, the page shows
-the household's memories only, and everyone who opens it can change them. The add-on puts the page in the sidebar once; if
-you don't see it, open the add-on and turn on **Show in sidebar**.
+the household's memories only, and everyone who opens it can change them. The
+add-on puts the page in the sidebar once; if you don't see it, open the add-on
+and turn on **Show in sidebar**.
 
 **Upgrading from 2.12 or earlier.** Nives moves your memories to its new
 database the first time the new version starts, usually within seconds. The old
