@@ -260,7 +260,7 @@ function tightened(message: string): string {
  */
 const LINK_MARKUP = new RegExp(
   [
-    String.raw`<[a-z][\w:-]*[\s/][^<>]*=`,
+    String.raw`<[a-z][\w:-]*[\s/][^>]*=`,
     String.raw`\]\(`,
     // "[Recipe]: <address>", also in a quote or on the next line. A time or a
     // state after a bracket, "[Hall]: 21:30", is no address.
@@ -272,15 +272,22 @@ const LINK_MARKUP = new RegExp(
 
 /**
  * Whether a text has such formatting. Only an automation's text may hold a
- * template, so it is read twice: without the templates, and with the words they
- * quote in their place.
+ * template, so it is read without the templates, with all the words they quote
+ * in their place, and with one quoted text at a time, as an `if ... else` picks.
  */
 function hasLinkMarkup(text: string): boolean {
   const joined = tightened(text);
-  const quoted = joined.replace(/\{\{[\s\S]*?\}\}/g, (template) =>
-    (template.match(/'[^']*'|"[^"]*"/g) ?? []).map((words) => words.slice(1, -1)).join("")
-  );
-  return LINK_MARKUP.test(literalText(joined)) || LINK_MARKUP.test(quoted);
+  const readings = [literalText(joined)];
+  let most = 0;
+  const filled = (pick: (quoted: string[]) => string) =>
+    joined.replace(/\{\{[\s\S]*?\}\}/g, (template) => {
+      const quoted = (template.match(/'[^']*'|"[^"]*"/g) ?? []).map((words) => words.slice(1, -1));
+      most = Math.max(most, quoted.length);
+      return pick(quoted);
+    });
+  readings.push(filled((quoted) => quoted.join("")));
+  for (let i = 0; i < most; i++) readings.push(filled((quoted) => quoted[i] ?? quoted.at(-1) ?? ""));
+  return readings.some((text) => LINK_MARKUP.test(text));
 }
 
 /** The fields of a notification call the assistant may fill. `target` is checked on its own. */
@@ -393,7 +400,7 @@ export function notifyRefusal(
   if (fields) return fields;
   const texts = [payload.title, payload.message].filter((text) => typeof text === "string");
   // Home Assistant fills in templates when an automation runs. In a direct call
-  // it stopped doing so in 2025; older versions still do, after this check.
+  // it stopped doing so in 2024.10; older versions still do, after this check.
   if (!automation && texts.some((text) => TEMPLATE.test(text))) {
     return (
       `A notification is sent exactly as written, so a template in it is not filled in. Look the ` +

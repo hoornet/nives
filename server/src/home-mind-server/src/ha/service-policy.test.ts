@@ -206,6 +206,7 @@ describe("notifyRefusal", () => {
     for (const text of [
       '<a href="https://example.com">Recipe</a>',
       "<img src='/local/garden.jpg'>",
+      '<a title "<" href="https://example.com">Recipe</a>',
       '<span style="color: red">Hot</span>',
       "[Recipe](https://example.com)",
       "![Garden](/local/garden.jpg)",
@@ -255,6 +256,7 @@ describe("notifyRefusal", () => {
       "See [Recipe]{{ states('sensor.empty') }}(https://example.com)",
       "See [Recipe] {{- '(https://example.com)' }}",
       "[Recipe]: {{ 'https://example.com' }}",
+      "See [Recipe]{{ '' if is_state('sun.sun', 'x') else '(https://example.com)' }}",
       "<a {{ 'href' }}='https://example.com'>Recipe</a>",
     ]) {
       expect(inAutomation(message), message).toMatch(/written out/);
