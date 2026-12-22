@@ -55,6 +55,8 @@ export interface ToolContext extends Partial<Turn> {
    * the same breath — "…and my name is now Y" — is still learned normally.
    */
   forgetTargets?: string[];
+  /** What this turn's forget_memory calls have settled, and what they answered. */
+  settled?: { content: string; result: Record<string, unknown> }[];
 }
 
 /**
@@ -72,43 +74,36 @@ export interface ToolContext extends Partial<Turn> {
  * The same goes for a memory forgotten earlier and still kept on the memory
  * page, whoever asked for that and in whichever conversation. What the user is
  * told depends on what is really still there, so that is looked up, never assumed.
+ *
+ * Only for a memory named by its exact text. One that is merely similar is
+ * suggested instead (see forgetMemory): "it is forgotten" about the wrong one
+ * would leave the one the user means in use, and a yes to it would be nobody's.
  */
 async function notInUseResult(
   ctx: ToolContext,
   memory: IMemoryStore,
   userId: string,
   query: string,
-  facts: Fact[],
+  hidden: string[],
   kept: ReplacedFact[]
 ): Promise<Record<string, unknown> | null> {
   if (!ctx.conversationId) return null;
   const conversationId = gateOf(ctx.conversationId, userId);
-  const present = new Set(facts.map((f) => factKey(f.content)));
-  const wanted = factKey(query);
-  if (present.has(wanted)) return null; // names a memory that is there
-  const previewed = pendingMemories(conversationId).filter((old) => !present.has(factKey(old)));
-  // The very same text, or the one the user was just asked about when nothing else fits better. That goes
-  // by the key, which keeps two alike memories further apart. Anything looser is only suggested (see hiddenLike).
-  const likeness = (old: string) => contentSimilarity(query, factKey(old));
-  const asked = previewed.sort((x, y) => likeness(y) - likeness(x))[0];
-  const others = [...facts, ...kept].filter((f) => asked === undefined || factKey(f.content) !== factKey(asked));
-  const text =
-    [...previewed, ...kept.map((r) => r.content)].find((old) => factKey(old) === wanted) ??
-    (asked !== undefined && likeness(asked) >= Math.max(MATCH_THRESHOLD, bestLikeness(query, others)) ? asked : undefined);
+  const text = hidden.find((old) => factKey(old) === factKey(query));
   if (text === undefined) return null;
   noteForgetTargets(ctx, text);
   if (!kept.some((r) => factKey(r.content) === factKey(text))) {
     clearIdentity(conversationId, "forget_memory", text);
-    return { success: true, already_gone: true, message: NO_LONGER_STORED };
+    return settle(ctx, text, { success: true, already_gone: true, message: NO_LONGER_STORED });
   }
   if (keeps(ctx, text)) {
     clearIdentity(conversationId, "forget_memory", text);
-    return {
+    return settle(ctx, text, {
       success: true,
       already_gone: true,
       message:
         "That memory is no longer used. The user's request is ALREADY satisfied: tell them it is forgotten, and that for up to 30 days it can be put back or deleted for good on the Nives page in Home Assistant's sidebar. Do NOT report a failure, do NOT say you could not find it, and do NOT offer to forget any other memory instead.",
-    };
+    });
   }
   // Only hidden. With the user's yes it goes for good.
   const turn = { ...ctx, turnId: ctx.turnId ?? "" };
@@ -129,7 +124,7 @@ async function notInUseResult(
     return { error: COULD_NOT_DELETE };
   }
   clearIdentity(conversationId, "forget_memory", text);
-  return { success: true, already_gone: true, message: NO_LONGER_STORED };
+  return settle(ctx, text, { success: true, already_gone: true, message: NO_LONGER_STORED });
 }
 
 const NO_LONGER_STORED =
@@ -141,19 +136,16 @@ const COULD_NOT_DELETE =
 /** Whether to hide this memory rather than delete it. A code can't be put back, so it isn't kept. */
 const keeps = (ctx: ToolContext, content: string) => ctx.keepForgotten === true && !givesSecret(content);
 
-const bestLikeness = (query: string, facts: { content: string }[]) =>
-  Math.max(0, ...facts.map((f) => contentSimilarity(query, f.content)));
+/** How well a request fits a memory; 1 when it names it, however the text is spaced. */
+const likeness = (query: string, content: string) =>
+  factKey(query) === factKey(content) ? 1 : contentSimilarity(query, content);
 
-/**
- * Hidden memories that may be meant, the closest first, to be named exactly in
- * another call. Never acted on by likeness alone: "it is forgotten" about the
- * wrong one would leave the one the user means in use. Codes are left out.
- */
-function hiddenLike(query: string, kept: ReplacedFact[]): string[] {
-  const texts = new Map(kept.filter((r) => !givesSecret(r.content)).map((r) => [factKey(r.content), r.content]));
-  return [...texts.values()]
-    .filter((text) => contentSimilarity(query, text) >= SUGGESTION_THRESHOLD)
-    .sort((x, y) => contentSimilarity(query, y) - contentSimilarity(query, x));
+const bestLikeness = (query: string, contents: string[]) => Math.max(0, ...contents.map((c) => likeness(query, c)));
+
+/** Remember what a call settled, for the same request again in this turn. */
+function settle(ctx: ToolContext, content: string, result: Record<string, unknown>): Record<string, unknown> {
+  ctx.settled = [...(ctx.settled ?? []), { content, result }];
+  return result;
 }
 
 /** A yes counts only for the person whose memory the preview was about. */
@@ -609,25 +601,39 @@ async function forgetMemory(input: Record<string, unknown>, ctx?: ToolContext): 
   const { memory, userId } = ctx;
   const facts = await memory.getFacts(userId);
   const kept = await memory.getReplaced(userId);
+  const inUse = new Map(facts.map((f) => [factKey(f.content), f.content]));
+  // What is no longer in use: still kept, or gone since the user was asked about it. Without a
+  // conversation nobody can be asked about any of it.
+  const asked = ctx.conversationId ? pendingMemories(gateOf(ctx.conversationId, userId)) : [];
+  const hidden = ctx.conversationId ? [...asked, ...kept.map((r) => r.content)].filter((c) => !inUse.has(factKey(c))) : [];
 
-  // Before matching anything: was the memory we already previewed removed
-  // in the meantime, or is it one that was forgotten before? Then never
+  // The same request again in this turn, now that the memory is gone. Matched afresh it would land on the
+  // next most similar one, and if the user was asked about that one as well, their yes would delete it too.
+  const everything = [...inUse.values(), ...hidden];
+  const before = ctx.settled?.find(
+    ({ content }) => likeness(query, content) >= Math.max(MATCH_THRESHOLD, bestLikeness(query, everything))
+  );
+  if (before) return before.result;
+
+  // Before matching anything: does this name a memory that was previewed and
+  // removed in the meantime, or one that was forgotten before? Then never
   // re-target whatever is left.
-  const settled = await notInUseResult(ctx, memory, userId, query, facts, kept);
-  if (settled) return settled;
+  const notInUse = await notInUseResult(ctx, memory, userId, query, hidden, kept);
+  if (notInUse) return notInUse;
 
   const resolution = resolveForgetQuery(query, facts);
-  // One no longer in use may fit better than any that is. Without a conversation nothing can come of it.
-  const hidden = ctx.conversationId ? hiddenLike(query, kept) : [];
-  const best = bestLikeness(query, hidden.map((content) => ({ content })));
+  // One no longer in use may fit better than any that is. It has to be named exactly, in another call.
+  // Codes are left out: they aren't repeated to whoever is asking.
+  const similar = hidden.filter((c) => likeness(query, c) >= SUGGESTION_THRESHOLD && !givesSecret(c));
+  const best = bestLikeness(query, similar);
 
-  if (resolution.status === "none" || (best >= MATCH_THRESHOLD && best > bestLikeness(query, facts))) {
-    const inUse =
+  if (resolution.status === "none" || (best >= MATCH_THRESHOLD && best > bestLikeness(query, [...inUse.values()]))) {
+    const candidates =
       resolution.status === "none"
         ? resolution.suggestions
         : (resolution.status === "match" ? [resolution.group] : resolution.candidates).map((c) => c.content);
-    const suggestions = [...new Map([...hidden, ...inUse].map((text) => [factKey(text), text])).values()]
-      .sort((x, y) => contentSimilarity(query, y) - contentSimilarity(query, x))
+    const suggestions = [...new Map([...similar, ...candidates].map((text) => [factKey(text), text])).values()]
+      .sort((x, y) => likeness(query, y) - likeness(query, x))
       .slice(0, MAX_CANDIDATES);
     // Near-misses are still forget-flavored: keep the extractor from
     // learning them off this turn's transcript.
@@ -641,7 +647,11 @@ async function forgetMemory(input: Record<string, unknown>, ctx?: ToolContext): 
         (forgottenBefore
           ? "Some memories were forgotten in the last 30 days and are still listed on the Nives page in Home Assistant's sidebar. When you tell the user that you don't have this memory, add that it may be one of those, and that it can be put back or deleted for good there. If an earlier reply said that it was forgotten, that was RIGHT: do NOT take it back. "
           : "") +
-        "No remembered fact matches that. NOTHING was deleted. Do NOT retry with reworded guesses. If the user was trying to change YOUR name or personality, stop using this tool entirely — that is not a stored memory and never will be; tell them to set the \"Custom Prompt\" field on the Nives add-on's Configuration tab (Settings → Apps → Nives → Configuration), writing just the personality they want, which applies once the add-on restarts. If you already previewed this exact memory earlier in this conversation, it is simply GONE ALREADY — tell the user it is no longer stored, which is what they asked for; do NOT report a failure or say you couldn't find it. Otherwise: if exactly one of 'suggestions' is clearly the memory the user means, call forget_memory once more with that suggestion's exact text (that still deletes nothing: it asks for the user's yes, or tells you that this memory is no longer in use); if none is, tell the user you don't have that memory — never delete something merely similar.",
+        "No remembered fact matches that. NOTHING was deleted. Do NOT retry with reworded guesses. If the user was trying to change YOUR name or personality, stop using this tool entirely — that is not a stored memory and never will be; tell them to set the \"Custom Prompt\" field on the Nives add-on's Configuration tab (Settings → Apps → Nives → Configuration), writing just the personality they want, which applies once the add-on restarts. " +
+        (similar.length === 0
+          ? "If you already previewed this exact memory earlier in this conversation, it is simply GONE ALREADY — tell the user it is no longer stored, which is what they asked for; do NOT report a failure or say you couldn't find it. Otherwise: if exactly one"
+          : "Some of 'suggestions' are no longer in use, but only this tool can say what became of them: if exactly one") +
+        " of 'suggestions' is clearly the memory the user means, call forget_memory once more with that suggestion's exact text (it deletes nothing without the user's yes, and says so if this memory is no longer in use); if none is, tell the user you don't have that memory — never delete something merely similar.",
     };
   }
 
@@ -702,7 +712,7 @@ async function forgetMemory(input: Record<string, unknown>, ctx?: ToolContext): 
       error: COULD_NOT_DELETE,
     };
   }
-  return {
+  return settle(ctx, group.content, {
     success: true,
     forgotten: group.content,
     summary: keep
@@ -713,7 +723,7 @@ async function forgetMemory(input: Record<string, unknown>, ctx?: ToolContext): 
         ? "Confirm to the user that the memory is forgotten, and add in one short sentence that it can be put back for 30 days on the Nives page in Home Assistant's sidebar. NEVER say that it is already deleted or gone for good. "
         : "Confirm to the user that the memory is forgotten. ") +
       "ALWAYS answer in the language the user has been speaking — the stored memory's language is data, never a reason to switch.",
-  };
+  });
 }
 
 /**

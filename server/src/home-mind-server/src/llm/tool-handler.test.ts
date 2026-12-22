@@ -1718,7 +1718,7 @@ describe("handleToolCall forget_memory — previewed memory vanishes before conf
   });
 
   it("knows the replaced memory by its text, however the minus is spaced", async () => {
-    for (const query of ["Calibration-5", "Calibration -5", "the Calibration-5"]) {
+    for (const query of ["Calibration-5", "Calibration -5"]) {
       clearConfirmation(CONV);
       vi.mocked(memory.deleteReplaced).mockClear();
       memory.getFacts = vi.fn().mockResolvedValue([fact("f-old", "Calibration -5")]);
@@ -1742,7 +1742,14 @@ describe("handleToolCall forget_memory — previewed memory vanishes before conf
           for (const text of order) await handleToolCall(ha, "forget_memory", { query: text }, ctx("t1"));
           memory.getFacts = vi.fn().mockResolvedValue([fact("f-b7", "Bedroom sensor calibration -7"), ...left]);
           vi.mocked(memory.deleteFact).mockClear();
-          await handleToolCall(ha, "forget_memory", { query }, ctx("t2"));
+          const first = await handleToolCall(ha, "forget_memory", { query }, ctx("t2"));
+          // What is no longer in use has to be named exactly before anything happens to it.
+          if (left.length === 0) {
+            expect(first).toMatchObject({ no_match: true, suggestions: expect.arrayContaining([kitchen]) });
+            expect((first as { suggestions: string[] }).suggestions[0]).toBe(kitchen);
+            expect(memory.deleteReplaced).not.toHaveBeenCalled();
+            await handleToolCall(ha, "forget_memory", { query: kitchen }, ctx("t2"));
+          }
           expect(vi.mocked(memory.deleteReplaced).mock.calls).toEqual(left.length ? [] : [["user-1", kitchen]]);
           expect(vi.mocked(memory.deleteFact).mock.calls).toEqual(left.length ? [["user-1", "f-kitchen"]] : []);
         }
@@ -1772,8 +1779,11 @@ describe("handleToolCall forget_memory — previewed memory vanishes before conf
     expect(await forget("t2b", "yes")).toHaveProperty("error");
     vi.mocked(memory.deleteReplaced).mockClear();
     const older = { ...ctx("t2b"), turnId: "t0", arrived: 0 };
-    const asked = await handleToolCall(ha, "forget_memory", { query: "my name is jure" }, older);
+    const asked = await handleToolCall(ha, "forget_memory", { query: "User's name is Jure" }, older);
     expect(asked).toMatchObject({ confirmation_required: true, memory_to_forget: "User's name is Jure" });
+    const reworded = await handleToolCall(ha, "forget_memory", { query: "my name is jure" }, { ...older, turnId: "t0b" });
+    expect(reworded).toMatchObject({ no_match: true });
+    expect((reworded as { suggestions: string[] }).suggestions[0]).toBe("User's name is Jure");
     expect(await forget("t3", "yes")).toMatchObject({ already_gone: true });
     expect(memory.deleteReplaced).toHaveBeenCalledTimes(1);
   });
@@ -1966,6 +1976,51 @@ describe("handleToolCall forget_memory — a memory that is no longer in use", (
     }
   });
 
+  it("does not make one yes count for a second memory when the same call comes twice", async () => {
+    const [bedroom, kitchen] = ["Bedroom lights turn on at 7", "Kitchen lights turn on at 7"];
+    for (const who of ["signed in", "voice"] as const) {
+      for (const hidden of [false, true]) {
+        for (const again of [kitchen, "kitchen lights on at 7"]) {
+          clearConfirmation(CONV);
+          await learn(bedroom);
+          const id = await learn(kitchen);
+          if (hidden) await store.hideFact("user-1", id);
+          await forget(bedroom, who);
+          await forget(kitchen, who);
+          const ctx: ToolContext = {
+            conversationId: CONV, turnId: nextTurn(`${who}-${hidden}-${again}`), userId: "user-1", memory: store,
+            keepForgotten: who === "voice",
+          };
+          const results = await Promise.all([kitchen, again].map((query) => handleToolCall(ha, "forget_memory", { query }, ctx)));
+          expect(results).toEqual([expect.objectContaining({ success: true }), results[0]]);
+          // Also when the second one comes after the first was answered.
+          expect(await handleToolCall(ha, "forget_memory", { query: again }, ctx)).toEqual(results[0]);
+          expect(await using()).toEqual([bedroom]);
+          // Another one that was asked about goes with the same yes, when it is named.
+          expect(await handleToolCall(ha, "forget_memory", { query: bedroom }, ctx)).toMatchObject({ success: true });
+          expect(await using()).toEqual([]);
+          await store.clearUserFacts("user-1");
+        }
+      }
+    }
+  });
+
+  it("does not come before one in use that is named, however its minus is spaced", async () => {
+    await learn("Outside temperature below -5 degrees", [await learn("Outside temperature below 5 degrees")]);
+    expect(await forget("Outside temperature below -5 degrees", "signed in")).toMatchObject({ confirmation_required: true });
+    expect(await forget("Outside temperature below-5 degrees", "signed in")).toMatchObject({ success: true });
+    expect(await using()).toEqual([]);
+  });
+
+  it("is not taken for one in use with another sign after it was asked about either", async () => {
+    const [minus, plus] = ["Outside temperature below -5 degrees", "Outside temperature below 5 degrees is normal"];
+    await store.hideFact("user-1", await learn(minus));
+    await learn(plus);
+    expect(await forget(minus, "signed in")).toMatchObject({ confirmation_required: true, memory_to_forget: minus });
+    expect(await forget("Outside temperature below 5 degrees", "signed in")).toMatchObject({ confirmation_required: true, memory_to_forget: plus });
+    expect(await kept()).toEqual([minus]);
+  });
+
   it("is not taken for one in use with another sign, and the other way round", async () => {
     const [minus, plus] = ["Outside temperature below -5 degrees", "Outside temperature below 5 degrees is normal"];
     await store.hideFact("user-1", await learn(minus));
@@ -2006,6 +2061,17 @@ describe("handleToolCall forget_memory — a memory that is no longer in use", (
     const result = await forget(REX, "voice");
     expect(result).toMatchObject({ success: true, already_gone: true });
     expect(result.message).not.toMatch(/put back|30 days|Nives page/);
+  });
+
+  it("is suggested in its own words when it is gone and the yes named it loosely", async () => {
+    const id = await learn(REX);
+    await learn("The dog sleeps outside");
+    await forget(REX, "signed in");
+    await store.deleteFact("user-1", id);
+    const loose = await forget("dog called Rex", "signed in");
+    expect(loose).toMatchObject({ no_match: true });
+    expect(loose.suggestions![0]).toBe(REX);
+    expect(await forget(REX, "signed in")).toMatchObject({ success: true, already_gone: true });
   });
 
   it("needs no second question when nothing of it is left", async () => {
