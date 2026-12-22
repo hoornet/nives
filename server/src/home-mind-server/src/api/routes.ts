@@ -49,6 +49,9 @@ export const ChatRequestSchema = z.object({
     .nullish()
     .transform((v) => v ?? undefined),
   isVoice: z.boolean().default(false),
+  // Whether someone signed in to Home Assistant asks. Missing from an integration
+  // older than this server, so until Home Assistant restarts nobody counts as that.
+  signedIn: z.boolean().default(false),
   customPrompt: z.string().optional(),
   // The caller's UI language (e.g. "sl", "en-US") — in the add-on this is the
   // Assist pipeline's language. A tie-breaker hint only: the language of the

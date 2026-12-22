@@ -97,7 +97,7 @@ describe("the memory page", () => {
       await learn("someone-else", "Not for Ana");
       const shown = await state();
       expect(shown.memories).toEqual([
-        { which: "household", facts: [expect.objectContaining({ content: "The dog is called Rex" })], replaced: [] },
+        { which: "household", facts: [expect.objectContaining({ content: "The dog is called Rex" })], forgotten: [], replaced: [] },
       ]);
       expect(JSON.stringify(shown)).not.toContain("Not for Ana");
       expect(JSON.stringify(shown)).not.toContain("Ana's own note");
@@ -241,11 +241,59 @@ describe("the memory page", () => {
         (await fetch(`${url}/api/memories/household/facts/${rex}`, { method: "DELETE", headers: { ...PAGE, ...ANA } }))
           .status
       ).toBe(200);
-      expect((await state()).memories[0]).toEqual({ which: "household", facts: [], replaced: [] });
+      expect((await state()).memories[0]).toEqual({ which: "household", facts: [], forgotten: [], replaced: [] });
       expect(
         (await fetch(`${url}/api/memories/household/facts/${rex}`, { method: "DELETE", headers: { ...PAGE, ...ANA } }))
           .status
       ).toBe(404);
+    });
+
+    it("lists what was forgotten apart from what was replaced, and puts it back or deletes it", async () => {
+      const twenty = await learn("default", "Heating at 20 degrees");
+      const rex = await learn("default", "The dog is called Rex", [twenty!]);
+      const tea = await learn("default", "Ana likes tea");
+      await memory.hideFact("default", rex!);
+      await memory.hideFact("default", tea!);
+      const change = (method: string, path: string) =>
+        fetch(`${url}/api/memories/household/replaced/${path}`, { method, headers: { ...PAGE, ...ANA } });
+
+      let [household] = (await state()).memories;
+      expect(household.facts).toEqual([]);
+      expect(household.forgotten).toEqual([
+        { id: tea, content: "Ana likes tea", category: "preference", at: expect.stringMatching(/^\d{4}-.*Z$/) },
+        expect.objectContaining({ id: rex, content: "The dog is called Rex" }),
+      ]);
+      expect(household.replaced).toEqual([expect.objectContaining({ id: twenty, replacedBy: null })]);
+
+      expect((await change("POST", `${rex}/restore`)).status).toBe(200);
+      expect((await change("DELETE", tea!)).status).toBe(200);
+      [household] = (await state()).memories;
+      expect(household.facts).toEqual([
+        expect.objectContaining({ id: rex, previous: { id: twenty, content: "Heating at 20 degrees" } }),
+      ]);
+      expect(household.forgotten).toEqual([]);
+    });
+
+    it("does what was asked when the page shown is out of date, or says that it didn't", async () => {
+      const twenty = await learn("default", "Heating at 20 degrees");
+      const rex = await learn("default", "The dog is called Rex", [twenty!]);
+      const remove = (path: string) =>
+        fetch(`${url}/api/memories/household/${path}`, { method: "DELETE", headers: { ...PAGE, ...ANA } });
+
+      // Forgotten by voice after the page was opened: it goes for good all the same.
+      await memory.hideFact("default", rex!);
+      expect((await remove(`facts/${rex}`)).status).toBe(200);
+      expect(await memory.getReplaced("default")).toEqual([]);
+
+      // Put back meanwhile: in use again, so "Delete now" doesn't take it away.
+      const tea = await learn("default", "Ana likes tea");
+      await memory.hideFact("default", tea!);
+      await memory.restoreFact("default", tea!);
+      const refused = await remove(`replaced/${tea}`);
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toEqual({ error: "in use" });
+      expect(await memory.getFacts("default")).toHaveLength(1);
+      expect((await remove("replaced/nothing")).status).toBe(404);
     });
 
     it("refuses changes without its own header, and bodies that aren't plain text facts", async () => {

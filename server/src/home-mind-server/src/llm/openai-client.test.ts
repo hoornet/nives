@@ -115,6 +115,38 @@ describe("OpenAIChatEngine", () => {
     vi.clearAllMocks();
   });
 
+  it("keeps what is forgotten for the page, unless someone signed in asks", async () => {
+    const kept = async (pagePort: number | undefined, signedIn?: boolean) => {
+      config.pagePort = pagePort;
+      vi.mocked(handleToolCall).mockClear();
+      mockCreate
+        .mockResolvedValueOnce(
+          makeStream([
+            {
+              choices: [
+                {
+                  delta: {
+                    tool_calls: [
+                      { index: 0, id: "call_1", function: { name: "forget_memory", arguments: '{"query":"x"}' } },
+                    ],
+                  },
+                  finish_reason: "tool_calls",
+                },
+              ],
+            },
+          ])
+        )
+        .mockResolvedValueOnce(makeStream([{ choices: [{ delta: { content: "Done" }, finish_reason: "stop" }] }]));
+      await engine.chat({ message: "yes", userId: "u", signedIn });
+      return vi.mocked(handleToolCall).mock.calls[0]![3]!.keepForgotten;
+    };
+    expect(await kept(8099)).toBe(true);
+    expect(await kept(8099, false)).toBe(true);
+    expect(await kept(8099, true)).toBe(false);
+    // Without the page nobody could put it back.
+    expect(await kept(undefined)).toBe(false);
+  });
+
   it("asks the memory for the facts that match the message", async () => {
     mockCreate.mockResolvedValue(
       makeStream([{ choices: [{ delta: { content: "Hello" }, finish_reason: "stop" }] }])
@@ -1466,6 +1498,11 @@ describe("a tool that leaves the user something to answer", () => {
       await asked(QUESTION);
       expect(vi.mocked(handleToolCall).mock.lastCall?.[3]?.previous).toBe(previous);
     }
+  });
+
+  it.each(["length", "content_filter"])("does not count a preview when the answer about it was cut off: %s", async (finish_reason) => {
+    const { confirmed } = await asked({ choices: [{ delta: { content: "Let me" }, finish_reason }] });
+    expect(confirmed).toBe(false);
   });
 
   it("also when the silent end has no finish reason", async () => {

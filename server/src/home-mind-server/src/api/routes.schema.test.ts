@@ -33,6 +33,11 @@ describe("ChatRequestSchema (#63)", () => {
     }
   });
 
+  it("takes nobody for signed in unless the caller says so", () => {
+    expect(ChatRequestSchema.parse({ message: "hello" }).signedIn).toBe(false);
+    expect(ChatRequestSchema.parse({ message: "hello", signedIn: true }).signedIn).toBe(true);
+  });
+
   it("accepts userId: null and falls back to default — same latent shape", () => {
     const result = ChatRequestSchema.safeParse({
       message: "hello",

@@ -13,6 +13,11 @@ export interface ChatRequest {
   userId: string;
   conversationId?: string;
   isVoice?: boolean;
+  /**
+   * Someone signed in to Home Assistant wrote this. Not so at a voice satellite,
+   * in an automation, or when the caller doesn't say.
+   */
+  signedIn?: boolean;
   customPrompt?: string;
   /** Optional images (data URLs or https URLs) for vision-capable models. */
   images?: string[];

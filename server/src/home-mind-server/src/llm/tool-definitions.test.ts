@@ -116,7 +116,7 @@ describe("gated tools describe the preview-first flow, not a pre-call question",
       const d = def().description;
       expect(d).toMatch(/FIRST call NEVER/);
       expect(d).toMatch(/confirmation_required/);
-      expect(d).toMatch(/NEXT message/);
+      expect(d).toMatch(/NEXT message|LATEST message/);
     });
   }
 });

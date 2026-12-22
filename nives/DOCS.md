@@ -257,8 +257,17 @@ or ask it to forget something.
   share words with what you said go first, then the most recent.
 - **A corrected memory is replaced.** The earlier version is no longer used and
   is deleted after 30 days.
-- **A forgotten memory is deleted at once**, with its earlier versions. Backups
-  made before that still hold it.
+- **A forgotten memory is deleted at once**, with its earlier versions, when you
+  ask in the app or on the dashboard. Backups made before that still hold it, and
+  the conversation in which you said it is kept for about a day, like any other.
+- **What someone has Nives forget by voice can be put back.** Nives can't tell
+  who is speaking at a voice satellite. It takes the memory out of use and keeps
+  it for 30 days on the Nives page, where you can put it back or delete it right
+  away, with its earlier versions. You can also ask Nives in the app or on the
+  dashboard to delete it for good. The same goes for anyone else who isn't
+  signed in to Home Assistant. A tablet on the wall counts as whoever is signed
+  in on it. A door, alarm or Wi-Fi code, PIN or password Nives recognises is
+  deleted at once, whoever asks.
 - **Anyone who can talk to Nives can hear what it remembers**, at a voice
   satellite as much as in the app, and can teach it something new or ask it to
   forget something. With **Shared memory** off, people signed in to Home
@@ -267,20 +276,25 @@ or ask it to forget something.
 - **Nives doesn't save door, alarm or Wi-Fi codes, PINs or passwords to its
   memory**, also when you ask it to; error codes are remembered as usual. It
   recognises them by how they are said, so if one ever slips through, or you
-  told an earlier version one, ask Nives what it remembers and have it forget it.
+  told an earlier version one, ask Nives what it remembers. Then forget it on the
+  Nives page, or have Nives forget it in the app or on the dashboard, not by
+  voice: one it doesn't recognise would stay on the page for 30 days.
 
-**The Nives page.** Nives has a page in Home Assistant's sidebar that everyone in
-the house can open. It lists what Nives remembers for the household, and anyone
-can correct a memory there or forget it. A corrected memory shows what it said
-before, with a button to put that back. Memories replaced in the last 30 days
-are listed underneath, where you can also put one back or delete it right away. A
-code, PIN or password an earlier version saved is shown as hidden, so you can
-forget it; like Nives itself, the page recognises these by how they are said. With
+**The Nives page.** Nives has a page in Home Assistant's sidebar that everyone
+in the house can open. It lists what Nives remembers for the household, and
+anyone can correct a memory there or forget it. A corrected memory shows what it
+said before, with a button to put that back. Memories replaced in the last 30
+days are listed underneath, where you can also put one back or delete it right
+away, and so are memories someone who wasn't signed in had Nives forget. A code,
+PIN or password an earlier version saved is shown as hidden, so you can forget
+it; like Nives itself, the page recognises these by how they are said. With
 **Shared memory** off, each person also sees the memories Nives keeps only for
-them, and nobody else's. That part needs Home Assistant's Supervisor 2026.10.4 or
+them, and nobody else's. People with read-only access to Home Assistant can look
+but not change anything. Both need Home Assistant's Supervisor 2026.10.4 or
 newer, which tells the page who is looking; with an older one, the page shows
-the household's memories only. The add-on puts the page in the sidebar once; if
-you don't see it, open the add-on and turn on **Show in sidebar**.
+the household's memories only, and everyone who opens it can change them. The
+add-on puts the page in the sidebar once; if you don't see it, open the add-on
+and turn on **Show in sidebar**.
 
 **Upgrading from 2.12 or earlier.** Nives moves your memories to its new
 database the first time the new version starts, usually within seconds. The old
@@ -314,7 +328,7 @@ It goes to whichever provider's key you entered, and we're not in the path at al
 
 - **Nives doesn't answer, or a notification says Nives needs an API key**: Add your key in the add-on's Configuration (see [Setup](#setup)) and restart the add-on. If a key is set and it still doesn't answer, check the Log tab: an invalid key is the most common cause.
 - **Nives doesn't appear in Voice assistants**: Restart Home Assistant Core once after the add-on starts — there should be a notification (or, after updates, a repair under Settings > Repairs) reminding you.
-- **Nives forgot something you told it**: look in the add-on log for a line starting with `[memory] Memory bucket`. It appears when a request used an empty memory while another one holds facts, which means **Shared memory** is off (see [One memory for the whole household](#one-memory-for-the-whole-household)) or a script is choosing its own memory name.
+- **Nives forgot something you told it**: look in the add-on log for a line starting with `[memory] Memory bucket`. It appears when a request used an empty memory while another one holds facts, which means **Shared memory** is off (see [One memory for the whole household](#one-memory-for-the-whole-household)) or a script is choosing its own memory name. If a single memory is missing, look on the Nives page under **Forgotten in the last 30 days**, since someone may have had Nives forget it by voice, and under **Replaced in the last 30 days**, where it is when a newer one took its place.
 - **Slow responses**: LLM responses can take 10–60 seconds depending on the model and tool usage. This is normal.
 - **A notification says Nives hasn't moved its memories yet**: after an upgrade from 2.12 or earlier, moving them didn't work at the first try. Nothing is lost, and Nives tries again every 10 minutes. Restart the add-on if the notification stays, and [tell us](https://github.com/hoornet/nives/issues) if that doesn't help; the line starting with `[memory] Could not move` in the add-on's log says why.
 

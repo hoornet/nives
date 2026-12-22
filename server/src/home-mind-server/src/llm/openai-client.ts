@@ -102,14 +102,22 @@ export class OpenAIChatEngine implements IChatEngine {
     const arrived = performance.now();
     const events = toStreamEvents(streamArg);
     const onChunk = events.onChunk;
-    const { message, userId, conversationId, isVoice = false, customPrompt, language } = request;
+    const { message, userId, conversationId, isVoice = false, signedIn = false, customPrompt, language } = request;
     const toolsUsed: string[] = [];
     let announced = false;
     const turnId = randomUUID(); // nonce for this turn — powers the automation confirmation gate
     // ONE shared context for the whole turn — forget_memory writes
     // suppressExtraction back onto it, so per-call literals would drop the flag.
     const memoryMark = this.memory.mark();
-    const toolCtx: ToolContext = { conversationId, turnId, message, arrived, userId, memory: this.memory };
+    const toolCtx: ToolContext = {
+      conversationId,
+      turnId,
+      message,
+      arrived,
+      userId,
+      memory: this.memory,
+      keepForgotten: !signedIn && this.config.pagePort !== undefined,
+    };
 
     // 1. Load user's memory
     const facts = await this.memory.getFactsWithinTokenLimit(
@@ -255,14 +263,15 @@ export class OpenAIChatEngine implements IChatEngine {
     }
 
     const question = asks.size > 0 || hasUnshown(turnId);
-        // The user has to be asked something, and the model said nothing: once more,
+    const isCutOff = () => ["length", "content_filter"].includes(result.finishReason ?? "");
+    // The user has to be asked something, and the model said nothing: once more,
     // in words. Cut off or filtered answers keep their own diagnosis.
-    if (question && isBlank(result.text) && result.toolCalls.length === 0 && !["length", "content_filter"].includes(result.finishReason ?? "")) {
+    if (question && isBlank(result.text) && result.toolCalls.length === 0 && !isCutOff()) {
       // A tool it asks for now is not run, so it is no answer either.
       result = { ...(await this.streamCompletion(messages, onChunk, true, conversationId)), toolCalls: [] };
     }
     if (isBlank(result.text)) result = { ...result, text: "" };
-    else markShown(turnId);
+    else if (!isCutOff()) markShown(turnId); // cut off, it may have ended before the question
 
     const responseText = result.text;
 

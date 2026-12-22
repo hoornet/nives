@@ -121,6 +121,20 @@ describe("LLMClient (Anthropic engine)", () => {
     }
   });
 
+  it("does not count a preview when the answer about it was cut off", async () => {
+    history.mockReturnValue([]);
+    vi.mocked(handleToolCall).mockImplementationOnce(async (_ha, _tool, _input, ctx) => {
+      recordPreview("conv-cut", "delete_automation", { entity_id: "automation.x" }, { turnId: ctx?.turnId ?? "" });
+      return { confirmation_required: true };
+    });
+    mockStream.mockReturnValueOnce(
+      finalMessage({ content: [{ type: "tool_use", id: "t1", name: "x", input: {} }], stop_reason: "tool_use" })
+    );
+    mockStream.mockReturnValueOnce(finalMessage({ content: [{ type: "text", text: "Let me" }], stop_reason: "max_tokens" }));
+    await engine.chat({ message: "Hi", userId: "u", conversationId: "conv-cut" });
+    expect(isConfirmed("conv-cut", "delete_automation", { entity_id: "automation.x" }, { turnId: "next" })).toBe(false);
+  });
+
   it("knows the opening message from one after a turn the model left unanswered", async () => {
     for (const [before, previous] of [[[], undefined], [[{ role: "user", content: "Forget it" }], "statement"]] as const) {
       history.mockReturnValue(before);
@@ -231,6 +245,28 @@ describe("LLMClient (Anthropic engine)", () => {
     const result = await engine.chat({ message: "Hi", userId: "u" });
     expect(result.response).toBe("It is 21 degrees.");
     expect(result.error).toBeUndefined();
+  });
+
+  it("keeps what is forgotten for the page, unless someone signed in asks", async () => {
+    const kept = async (pagePort: number | undefined, signedIn?: boolean) => {
+      config.pagePort = pagePort;
+      vi.mocked(handleToolCall).mockClear();
+      mockStream
+        .mockReturnValueOnce(
+          finalMessage({
+            content: [{ type: "tool_use", id: "toolu_1", name: "forget_memory", input: { query: "x" } }],
+            stop_reason: "tool_use",
+          })
+        )
+        .mockReturnValueOnce(finalMessage({ content: [{ type: "text", text: "Done" }] }));
+      await engine.chat({ message: "yes", userId: "u", signedIn });
+      return vi.mocked(handleToolCall).mock.calls[0]![3]!.keepForgotten;
+    };
+    expect(await kept(8099)).toBe(true);
+    expect(await kept(8099, false)).toBe(true);
+    expect(await kept(8099, true)).toBe(false);
+    // Without the page nobody could put it back.
+    expect(await kept(undefined)).toBe(false);
   });
 
   describe("at the tool-call cap", () => {

@@ -198,7 +198,10 @@ interface ScoredGroup extends FactGroup {
  *  - best in [SUGGESTION_THRESHOLD, MATCH_THRESHOLD) → none, with suggestions
  *  - otherwise → none
  */
-export function resolveForgetQuery(query: string, facts: Fact[]): ResolutionResult {
+export function resolveForgetQuery(
+  query: string,
+  facts: Pick<Fact, "id" | "content" | "createdAt">[]
+): ResolutionResult {
   const normalizedQuery = normalizeFactContent(query);
   if (normalizedQuery.length === 0 || facts.length === 0) {
     return { status: "none", suggestions: [] };

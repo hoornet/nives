@@ -59,3 +59,17 @@ export interface IConversationStore {
   cleanupOldConversations(hoursOld?: number): number | Promise<number>;
   close(): void;
 }
+
+/** A fact another one replaced, or one that was forgotten, kept hidden for a while. */
+export interface ReplacedFact {
+  id: string;
+  content: string;
+  category: FactCategory;
+  replacedAt: Date;
+  /** Someone asked to forget it; nothing took its place. */
+  forgotten: boolean;
+  /** What replaced it, while that is still there. */
+  replacedBy?: string;
+  /** The id of that fact. */
+  replacedById?: string;
+}

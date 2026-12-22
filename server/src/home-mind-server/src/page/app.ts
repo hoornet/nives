@@ -149,7 +149,7 @@ export function createPageApp({ memory, trusted, startFresh, anyAddress = false 
       const owner = ownerOf(req, which);
       if (owner === null) continue;
       const facts = await memory.getFacts(owner);
-      const replaced = await memory.getReplaced(owner);
+      const replaced = await memory.getReplaced(owner); // the forgotten ones included
       if (which === "mine" && facts.length === 0 && replaced.length === 0) continue;
       memories.push({
         which,
@@ -162,7 +162,16 @@ export function createPageApp({ memory, trusted, startFresh, anyAddress = false 
             previous: before === undefined ? null : { id: before.id, content: visible(before.content) },
           };
         }),
-        replaced: replaced.map((r) => ({
+        // Hidden because someone who wasn't signed in asked to forget it.
+        forgotten: replaced
+          .filter((r) => r.forgotten)
+          .map((r) => ({
+            id: r.id,
+            content: visible(r.content),
+            category: r.category,
+            at: r.replacedAt.toISOString(),
+          })),
+        replaced: replaced.filter((r) => !r.forgotten).map((r) => ({
           id: r.id,
           content: visible(r.content),
           category: r.category,
@@ -239,8 +248,11 @@ export function createPageApp({ memory, trusted, startFresh, anyAddress = false 
   app.delete(
     "/api/memories/:which/replaced/:id",
     change(async (owner, req, res) => {
-      const deleted = await memory.deleteReplacedFact(owner, req.params.id as string);
-      res.status(deleted ? 200 : 404).json(deleted ? { deleted: true } : { error: "not found" });
+      const id = req.params.id as string;
+      if (await memory.deleteReplacedFact(owner, id)) res.json({ deleted: true });
+      // In use again since the page was opened: put back or told again, by someone else.
+      else if ((await memory.getFacts(owner)).some((fact) => fact.id === id)) res.status(409).json({ error: "in use" });
+      else res.status(404).json({ error: "not found" });
     })
   );
 
