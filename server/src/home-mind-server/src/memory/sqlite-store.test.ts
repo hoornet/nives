@@ -445,6 +445,17 @@ describe("SqliteMemoryStore", () => {
       expect(stored()).toEqual(["The dog is called Max"]);
     });
 
+    it("puts one of two back at a time, also after a correction that landed on another fact", async () => {
+      const a = await learn("default", "The dog is called Rex");
+      const b = await store.correctFact("default", a, "The dog is called Max");
+      await learn("default", "The cat is called Max");
+      expect(await store.correctFact("default", b!, "The cat is called Max")).not.toBe(b);
+      expect(await store.restoreFact("default", a)).toBe(true);
+      expect(await contents("default")).toEqual(["The dog is called Rex", "The cat is called Max"]);
+      expect(await store.restoreFact("default", b!)).toBe(true);
+      expect(await contents("default")).toEqual(["The dog is called Max", "The cat is called Max"]);
+    });
+
     it("leaves a fact alone that a learned correction landed on", async () => {
       const twenty = await learn("default", "Heating at 20 degrees");
       const a = await learn("default", "Heating at 22 degrees");
