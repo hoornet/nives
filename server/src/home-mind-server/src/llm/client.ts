@@ -244,7 +244,8 @@ export class LLMClient implements IChatEngine {
       .join("");
     const responseText = isBlank(written) ? "" : written;
 
-    if (responseText !== "") markShown(turnId);
+    // Cut off, it may have ended before the question.
+    if (responseText !== "" && response.stop_reason !== "max_tokens") markShown(turnId);
 
     // 6. Store assistant response in conversation history
     if (conversationId && responseText) {

@@ -1381,14 +1381,14 @@ describe("handleToolCall forget_memory", () => {
 
   it("forgets nothing on a call that doesn't say the user agreed, and leaves the question open", async () => {
     await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t1"));
-    for (const confirmed of [undefined, false, "no", 1]) {
+    for (const confirmed of [undefined, false, "no", 1, [true], ["true"]]) {
       const checked = await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed }, { ...ctx("t2"), message: "Why do you still have that?" });
       expect(checked).toMatchObject({ confirmation_required: true, memory_to_forget: CANARY });
       expect((checked as { message: string }).message).toMatch(/NOT done yet/);
     }
     expect(memory.deleteFact).not.toHaveBeenCalled();
     // Some models send every argument as text.
-    expect(await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: "true" }, { ...ctx("t3"), message: "Yes" })).toMatchObject({ success: true });
+    expect(await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: " True" }, { ...ctx("t3"), message: "Yes" })).toMatchObject({ success: true });
     expect(memory.deleteFact).toHaveBeenCalledTimes(1);
   });
 

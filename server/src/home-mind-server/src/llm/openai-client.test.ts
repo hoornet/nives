@@ -1500,6 +1500,11 @@ describe("a tool that leaves the user something to answer", () => {
     }
   });
 
+  it.each(["length", "content_filter"])("does not count a preview when the answer about it was cut off: %s", async (finish_reason) => {
+    const { confirmed } = await asked({ choices: [{ delta: { content: "Let me" }, finish_reason }] });
+    expect(confirmed).toBe(false);
+  });
+
   it("also when the silent end has no finish reason", async () => {
     const { result } = await asked({ choices: [{ delta: {} }] }, QUESTION);
     expect(result.response).toBe("Really?");

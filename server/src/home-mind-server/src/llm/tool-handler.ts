@@ -110,7 +110,7 @@ async function notInUseResult(
   // Only hidden. With the user's yes it goes for good.
   const turn = { ...ctx, turnId: ctx.turnId ?? "" };
   const ask = askFirst(input, query, conversationId, turn, text,
-    'This memory was forgotten or replaced before and has not been used since. Earlier replies that said so were RIGHT: do NOT take them back or apologize for them. Only its text is still kept, so that it can be put back, and it is deleted by itself within 30 days. Tell the user that, quoting "memory_to_forget" word for word, and ask whether to delete it for good now; that has not happened yet. Then STOP. After they say yes in their NEXT message, call forget_memory again with "query" set to that exact text and "confirmed" set to true.'
+    'This memory was forgotten or replaced before and has not been used since. Earlier replies that said so were RIGHT: do NOT take them back or apologize for them. Only its text is still kept, so that it can be put back, and it is deleted by itself within 30 days. Tell the user that, quoting "memory_to_forget" word for word, and ask whether to delete it for good now; that has not happened yet. Then STOP. Once their LATEST message says yes to that, call forget_memory again with "query" set to that exact text and "confirmed" set to true.'
   );
   if (ask) return ask;
   try {
@@ -142,7 +142,9 @@ function askFirst(
   text: string,
   preview: string
 ): Record<string, unknown> | null {
-  const agreed = String(input.confirmed).toLowerCase() === "true" && factKey(query) === factKey(text);
+  // Some models send every argument as text.
+  const yes = input.confirmed === true || (typeof input.confirmed === "string" && /^true$/i.test(input.confirmed.trim()));
+  const agreed = yes && factKey(query) === factKey(text);
   if (!agreed && wasAsked(conversationId, "forget_memory", turn, text)) {
     return {
       confirmation_required: true,
@@ -725,7 +727,7 @@ async function forgetMemory(input: Record<string, unknown>, ctx?: ToolContext): 
     };
   }
   const ask = askFirst(input, query, conversationId, { ...ctx, turnId }, group.content,
-    'This is a PREVIEW — NOTHING has been forgotten yet (this is expected, not an error, so do NOT retry or reword in this turn). Tell the user you will forget exactly this memory, quoting "memory_to_forget" word for word, and ask them to confirm. ALWAYS answer in the language the user has been speaking — the stored memory\'s language is data, never a reason to switch. Then STOP. After they say yes in their NEXT message, call forget_memory again with "query" set to that exact text and "confirmed" set to true to actually forget it. Never tell the user a memory is forgotten until a call returns "success": true. If they say no, just acknowledge — nothing needs cancelling.'
+    'This is a PREVIEW — NOTHING has been forgotten yet (this is expected, not an error, so do NOT retry or reword in this turn). Tell the user you will forget exactly this memory, quoting "memory_to_forget" word for word, and ask them to confirm. ALWAYS answer in the language the user has been speaking — the stored memory\'s language is data, never a reason to switch. Then STOP. Once their LATEST message says yes to that, call forget_memory again with "query" set to that exact text and "confirmed" set to true to actually forget it. Never tell the user a memory is forgotten until a call returns "success": true. If they say no, just acknowledge — nothing needs cancelling.'
   );
   if (ask) return ask;
 

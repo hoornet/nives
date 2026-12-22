@@ -263,14 +263,15 @@ export class OpenAIChatEngine implements IChatEngine {
     }
 
     const question = asks.size > 0 || hasUnshown(turnId);
-        // The user has to be asked something, and the model said nothing: once more,
+    const isCutOff = () => ["length", "content_filter"].includes(result.finishReason ?? "");
+    // The user has to be asked something, and the model said nothing: once more,
     // in words. Cut off or filtered answers keep their own diagnosis.
-    if (question && isBlank(result.text) && result.toolCalls.length === 0 && !["length", "content_filter"].includes(result.finishReason ?? "")) {
+    if (question && isBlank(result.text) && result.toolCalls.length === 0 && !isCutOff()) {
       // A tool it asks for now is not run, so it is no answer either.
       result = { ...(await this.streamCompletion(messages, onChunk, true, conversationId)), toolCalls: [] };
     }
     if (isBlank(result.text)) result = { ...result, text: "" };
-    else markShown(turnId);
+    else if (!isCutOff()) markShown(turnId); // cut off, it may have ended before the question
 
     const responseText = result.text;
 

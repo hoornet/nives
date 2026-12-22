@@ -121,6 +121,20 @@ describe("LLMClient (Anthropic engine)", () => {
     }
   });
 
+  it("does not count a preview when the answer about it was cut off", async () => {
+    history.mockReturnValue([]);
+    vi.mocked(handleToolCall).mockImplementationOnce(async (_ha, _tool, _input, ctx) => {
+      recordPreview("conv-cut", "delete_automation", { entity_id: "automation.x" }, { turnId: ctx?.turnId ?? "" });
+      return { confirmation_required: true };
+    });
+    mockStream.mockReturnValueOnce(
+      finalMessage({ content: [{ type: "tool_use", id: "t1", name: "x", input: {} }], stop_reason: "tool_use" })
+    );
+    mockStream.mockReturnValueOnce(finalMessage({ content: [{ type: "text", text: "Let me" }], stop_reason: "max_tokens" }));
+    await engine.chat({ message: "Hi", userId: "u", conversationId: "conv-cut" });
+    expect(isConfirmed("conv-cut", "delete_automation", { entity_id: "automation.x" }, { turnId: "next" })).toBe(false);
+  });
+
   it("knows the opening message from one after a turn the model left unanswered", async () => {
     for (const [before, previous] of [[[], undefined], [[{ role: "user", content: "Forget it" }], "statement"]] as const) {
       history.mockReturnValue(before);
