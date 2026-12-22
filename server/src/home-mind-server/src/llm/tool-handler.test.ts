@@ -2005,6 +2005,75 @@ describe("handleToolCall forget_memory — a memory that is no longer in use", (
     }
   });
 
+  it("does not let a loose request land on another one once the one it fitted as well is settled", async () => {
+    const [weekdays, weekend] = ["Kitchen lights turn on at 7 on weekdays", "Kitchen lights turn on at 7 on winter weekends"];
+    const loose = "Kitchen lights turn on at 7";
+    for (const who of ["signed in", "voice"] as const) {
+      for (const weekendInUse of [true, false]) {
+        clearConfirmation(CONV);
+        await learn(weekdays);
+        const id = await learn(weekend);
+        if (!weekendInUse) await store.hideFact("user-1", id);
+        await forget(weekdays, who);
+        await forget(weekend, who); // "No, only the weekend one"
+        const ctx: ToolContext = {
+          conversationId: CONV, turnId: nextTurn(`loose-${who}-${weekendInUse}`), userId: "user-1", memory: store,
+          keepForgotten: who === "voice",
+        };
+        const results = await Promise.all([weekend, loose].map((query) => handleToolCall(ha, "forget_memory", { query }, ctx)));
+        expect(results).toEqual([expect.objectContaining({ success: true }), { ...(results[0] as Result), still_in_use: [weekdays] }]);
+        expect(await using()).toEqual([weekdays]);
+        await store.clearUserFacts("user-1");
+      }
+    }
+  });
+
+  it("does not come before the one this turn just forgot, when a loose request fits that one better", async () => {
+    const [bedroom, kitchen] = ["Bedroom lights turn on at 7", "Kitchen lights turn on at 7"];
+    await store.hideFact("user-1", await learn(bedroom));
+    await learn(kitchen);
+    await forget(kitchen, "signed in");
+    const ctx: ToolContext = { conversationId: CONV, turnId: nextTurn("closer"), userId: "user-1", memory: store };
+    const first = await handleToolCall(ha, "forget_memory", { query: kitchen }, ctx);
+    expect(first).toMatchObject({ success: true, forgotten: kitchen });
+    expect(await handleToolCall(ha, "forget_memory", { query: "kitchen lights on at 7" }, ctx)).toEqual(first);
+    expect(await kept()).toEqual([bedroom]);
+  });
+
+  it("is asked about again when it was learned anew in the meantime", async () => {
+    await learn(REX);
+    await forget(REX, "signed in");
+    const ctx: ToolContext = { conversationId: CONV, turnId: nextTurn("anew"), userId: "user-1", memory: store };
+    expect(await handleToolCall(ha, "forget_memory", { query: REX }, ctx)).toMatchObject({ success: true });
+    await learn(REX); // in another conversation
+    expect(await handleToolCall(ha, "forget_memory", { query: REX }, ctx)).toMatchObject({ confirmation_required: true });
+    expect(await using()).toEqual([REX]);
+  });
+
+  it("is told apart from one with the same words in another order", async () => {
+    const [alice, bob] = ["Alice picks up Bob", "Bob picks up Alice"];
+    for (const who of ["signed in", "voice"] as const) {
+      for (const bobInUse of [true, false]) {
+        clearConfirmation(CONV);
+        await learn(alice);
+        const id = await learn(bob);
+        if (!bobInUse) await store.hideFact("user-1", id);
+        await forget(alice, who);
+        await forget(bob, who);
+        const ctx: ToolContext = {
+          conversationId: CONV, turnId: nextTurn(`order-${who}-${bobInUse}`), userId: "user-1", memory: store,
+          keepForgotten: who === "voice",
+        };
+        const [first, second] = await Promise.all([alice, bob].map((query) => handleToolCall(ha, "forget_memory", { query }, ctx)));
+        expect(first).toMatchObject({ success: true, forgotten: alice });
+        expect(second).toMatchObject(bobInUse ? { success: true, forgotten: bob } : { success: true, already_gone: true });
+        expect(await using()).toEqual([]);
+        expect(await kept()).toHaveLength(who === "voice" ? 2 : 0);
+        await store.clearUserFacts("user-1");
+      }
+    }
+  });
+
   it("does not come before one in use that is named, however its minus is spaced", async () => {
     await learn("Outside temperature below -5 degrees", [await learn("Outside temperature below 5 degrees")]);
     expect(await forget("Outside temperature below -5 degrees", "signed in")).toMatchObject({ confirmation_required: true });

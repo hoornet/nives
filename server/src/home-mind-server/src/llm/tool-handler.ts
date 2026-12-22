@@ -605,15 +605,11 @@ async function forgetMemory(input: Record<string, unknown>, ctx?: ToolContext): 
   // What is no longer in use: still kept, or gone since the user was asked about it. Without a
   // conversation nobody can be asked about any of it.
   const asked = ctx.conversationId ? pendingMemories(gateOf(ctx.conversationId, userId)) : [];
-  const hidden = ctx.conversationId ? [...asked, ...kept.map((r) => r.content)].filter((c) => !inUse.has(factKey(c))) : [];
-
-  // The same request again in this turn, now that the memory is gone. Matched afresh it would land on the
-  // next most similar one, and if the user was asked about that one as well, their yes would delete it too.
-  const everything = [...inUse.values(), ...hidden];
-  const before = ctx.settled?.find(
-    ({ content }) => likeness(query, content) >= Math.max(MATCH_THRESHOLD, bestLikeness(query, everything))
-  );
-  if (before) return before.result;
+  const settled = (ctx.settled ?? []).filter(({ content }) => !inUse.has(factKey(content)));
+  const isSettled = (text: string) => settled.find(({ content }) => factKey(content) === factKey(text));
+  const hidden = ctx.conversationId
+    ? [...asked, ...kept.map((r) => r.content)].filter((c) => !inUse.has(factKey(c)) && !isSettled(c))
+    : [];
 
   // Before matching anything: does this name a memory that was previewed and
   // removed in the meantime, or one that was forgotten before? Then never
@@ -621,13 +617,17 @@ async function forgetMemory(input: Record<string, unknown>, ctx?: ToolContext): 
   const notInUse = await notInUseResult(ctx, memory, userId, query, hidden, kept);
   if (notInUse) return notInUse;
 
-  const resolution = resolveForgetQuery(query, facts);
+  // What this turn has settled is matched as if it were still there. Without it the same request
+  // again, or one that could have been about either of two, would land on the next most similar
+  // memory, and if the user was asked about that one before, their yes would delete it too.
+  const gone = settled.map(({ content }) => ({ id: "", content, createdAt: new Date(0) }));
+  const resolution = resolveForgetQuery(query, [...facts, ...gone]);
   // One no longer in use may fit better than any that is. It has to be named exactly, in another call.
   // Codes are left out: they aren't repeated to whoever is asking.
   const similar = hidden.filter((c) => likeness(query, c) >= SUGGESTION_THRESHOLD && !givesSecret(c));
   const best = bestLikeness(query, similar);
 
-  if (resolution.status === "none" || (best >= MATCH_THRESHOLD && best > bestLikeness(query, [...inUse.values()]))) {
+  if (resolution.status === "none" || (best >= MATCH_THRESHOLD && best > bestLikeness(query, [...facts, ...gone].map((f) => f.content)))) {
     const candidates =
       resolution.status === "none"
         ? resolution.suggestions
@@ -653,6 +653,13 @@ async function forgetMemory(input: Record<string, unknown>, ctx?: ToolContext): 
           : "Some of 'suggestions' are no longer in use, but only this tool can say what became of them: if exactly one") +
         " of 'suggestions' is clearly the memory the user means, call forget_memory once more with that suggestion's exact text (it deletes nothing without the user's yes, and says so if this memory is no longer in use); if none is, tell the user you don't have that memory — never delete something merely similar.",
     };
+  }
+
+  const found = resolution.status === "match" ? [resolution.group] : resolution.candidates;
+  const done = found.map((c) => isSettled(c.content)).find((s) => s !== undefined);
+  if (done) {
+    const others = found.map((c) => c.content).filter((c) => !isSettled(c));
+    return others.length > 0 ? { ...done.result, still_in_use: others } : done.result;
   }
 
   if (resolution.status === "ambiguous") {
