@@ -1267,24 +1267,24 @@ describe("handleToolCall forget_memory", () => {
   afterEach(() => vi.clearAllMocks());
 
   it("errors without memory/userId in context and deletes nothing", async () => {
-    const result = (await handleToolCall(ha, "forget_memory", { query: CANARY }, { conversationId: CONV, turnId: "t1" })) as { error?: string };
+    const result = (await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: true }, { conversationId: CONV, turnId: "t1" })) as { error?: string };
     expect(result.error).toBeDefined();
     expect(memory.deleteFact).not.toHaveBeenCalled();
   });
 
   it("errors on an empty query", async () => {
-    const result = (await handleToolCall(ha, "forget_memory", { query: "  " }, ctx("t1"))) as { error?: string };
+    const result = (await handleToolCall(ha, "forget_memory", { query: "  ", confirmed: true }, ctx("t1"))) as { error?: string };
     expect(result.error).toContain("query");
     expect(memory.deleteFact).not.toHaveBeenCalled();
   });
 
   it("returns no_match without deleting, and leaks no confirmation slot", async () => {
-    const miss = (await handleToolCall(ha, "forget_memory", { query: "the weather in Ljubljana" }, ctx("t1"))) as { no_match?: boolean };
+    const miss = (await handleToolCall(ha, "forget_memory", { query: "the weather in Ljubljana", confirmed: true }, ctx("t1"))) as { no_match?: boolean };
     expect(miss.no_match).toBe(true);
     expect(memory.deleteFact).not.toHaveBeenCalled();
 
     // A later-turn call that DOES resolve must still be a preview, not a commit.
-    const later = (await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t2"))) as { confirmation_required?: boolean };
+    const later = (await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: true }, ctx("t2"))) as { confirmation_required?: boolean };
     expect(later.confirmation_required).toBe(true);
     expect(memory.deleteFact).not.toHaveBeenCalled();
   });
@@ -1294,7 +1294,7 @@ describe("handleToolCall forget_memory", () => {
       fact("f-bed", "User prefers the bedroom at 20 degrees"),
       fact("f-bath", "User prefers the bathroom at 20 degrees"),
     ]);
-    const result = (await handleToolCall(ha, "forget_memory", { query: "user prefers at 20 degrees" }, ctx("t1"))) as {
+    const result = (await handleToolCall(ha, "forget_memory", { query: "user prefers at 20 degrees", confirmed: true }, ctx("t1"))) as {
       needs_disambiguation?: boolean;
       candidates?: string[];
     };
@@ -1303,14 +1303,14 @@ describe("handleToolCall forget_memory", () => {
     expect(memory.deleteFact).not.toHaveBeenCalled();
 
     // Picking one candidate in a later turn must PREVIEW, not commit.
-    const pick = (await handleToolCall(ha, "forget_memory", { query: "User prefers the bedroom at 20 degrees" }, ctx("t2"))) as { confirmation_required?: boolean };
+    const pick = (await handleToolCall(ha, "forget_memory", { query: "User prefers the bedroom at 20 degrees", confirmed: true }, ctx("t2"))) as { confirmation_required?: boolean };
     expect(pick.confirmation_required).toBe(true);
     expect(memory.deleteFact).not.toHaveBeenCalled();
   });
 
   it("first matching call previews with the exact content and flags it for extraction filtering", async () => {
     const context = ctx("t1");
-    const result = (await handleToolCall(ha, "forget_memory", { query: CANARY }, context)) as {
+    const result = (await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: true }, context)) as {
       confirmation_required?: boolean;
       memory_to_forget?: string;
     };
@@ -1321,15 +1321,15 @@ describe("handleToolCall forget_memory", () => {
   });
 
   it("re-calling in the SAME turn still previews", async () => {
-    await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t1"));
-    const second = (await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t1"))) as { confirmation_required?: boolean };
+    await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: true }, ctx("t1"));
+    const second = (await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: true }, ctx("t1"))) as { confirmation_required?: boolean };
     expect(second.confirmation_required).toBe(true);
     expect(memory.deleteFact).not.toHaveBeenCalled();
   });
 
   it("commits on a later-turn re-call with the same query", async () => {
-    await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t1"));
-    const second = (await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t2"))) as {
+    await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: true }, ctx("t1"));
+    const second = (await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: true }, ctx("t2"))) as {
       success?: boolean;
       forgotten?: string;
     };
@@ -1340,12 +1340,12 @@ describe("handleToolCall forget_memory", () => {
 
   it("previews again when the same request is sent once more", async () => {
     const message = "forget my test canary word";
-    await handleToolCall(ha, "forget_memory", { query: CANARY }, { ...ctx("t1"), message });
-    expect(await handleToolCall(ha, "forget_memory", { query: CANARY }, { ...ctx("t2"), message })).toMatchObject({
+    await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: true }, { ...ctx("t1"), message });
+    expect(await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: true }, { ...ctx("t2"), message })).toMatchObject({
       confirmation_required: true,
     });
     expect(memory.deleteFact).not.toHaveBeenCalled();
-    expect(await handleToolCall(ha, "forget_memory", { query: CANARY }, { ...ctx("t3"), message: "yes" })).toMatchObject({
+    expect(await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: true }, { ...ctx("t3"), message: "yes" })).toMatchObject({
       success: true,
     });
   });
@@ -1354,7 +1354,7 @@ describe("handleToolCall forget_memory", () => {
     memory.getFacts = vi.fn().mockResolvedValue([fact("f-1", "My dog is called Fido"), fact("f-2", "My dog is called Bruno")]);
     const opening = "Please forget my dog's name";
     const ask = (turnId: string, query: string, message: string, previous?: "question") =>
-      handleToolCall(ha, "forget_memory", { query }, { ...ctx(turnId), message, previous });
+      handleToolCall(ha, "forget_memory", { query, confirmed: true }, { ...ctx(turnId), message, previous });
     expect(await ask("t1", "My dog is called", opening)).toMatchObject({ needs_disambiguation: true });
     expect(await ask("t2", "My dog is called Fido", "Fido", "question")).toMatchObject({ confirmation_required: true });
     expect(await ask("t3", "My dog is called Fido", opening, "question")).toMatchObject({ confirmation_required: true });
@@ -1364,17 +1364,32 @@ describe("handleToolCall forget_memory", () => {
 
   it("takes a second yes for a yes when the first one answered the assistant", async () => {
     const yes = { message: "yes", previous: "question" as const };
-    await handleToolCall(ha, "forget_memory", { query: CANARY }, { ...ctx("t1"), ...yes });
-    expect(await handleToolCall(ha, "forget_memory", { query: CANARY }, { ...ctx("t2"), ...yes })).toMatchObject({
+    await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: true }, { ...ctx("t1"), ...yes });
+    expect(await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: true }, { ...ctx("t2"), ...yes })).toMatchObject({
       success: true,
     });
   });
 
-  it("commits on a later-turn REWORDED query that resolves to the same fact", async () => {
+  it("asks a REWORDED yes for the exact text, and commits on that in the same turn", async () => {
     await handleToolCall(ha, "forget_memory", { query: "my test canary word is bumblebee" }, ctx("t1"));
-    const second = (await handleToolCall(ha, "forget_memory", { query: "users test canary word is bumblebee" }, ctx("t2"))) as { success?: boolean };
+    const reworded = await handleToolCall(ha, "forget_memory", { query: "users test canary word is bumblebee", confirmed: true }, ctx("t2"));
+    expect(reworded).toMatchObject({ confirmation_required: true, memory_to_forget: CANARY });
+    expect(memory.deleteFact).not.toHaveBeenCalled();
+    expect(await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: true }, ctx("t2"))).toMatchObject({ success: true });
     expect(memory.deleteFact).toHaveBeenCalledWith("user-1", "f-1");
-    expect(second.success).toBe(true);
+  });
+
+  it("forgets nothing on a call that doesn't say the user agreed, and leaves the question open", async () => {
+    await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t1"));
+    for (const confirmed of [undefined, false, "no", 1]) {
+      const checked = await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed }, { ...ctx("t2"), message: "Why do you still have that?" });
+      expect(checked).toMatchObject({ confirmation_required: true, memory_to_forget: CANARY });
+      expect((checked as { message: string }).message).toMatch(/NOT done yet/);
+    }
+    expect(memory.deleteFact).not.toHaveBeenCalled();
+    // Some models send every argument as text.
+    expect(await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: "true" }, { ...ctx("t3"), message: "Yes" })).toMatchObject({ success: true });
+    expect(memory.deleteFact).toHaveBeenCalledTimes(1);
   });
 
   it("re-previews instead of deleting when the confirm turn resolves to a DIFFERENT fact", async () => {
@@ -1382,16 +1397,16 @@ describe("handleToolCall forget_memory", () => {
       fact("f-1", CANARY),
       fact("f-2", "User's name is Alex"),
     ]);
-    await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t1"));
-    const second = (await handleToolCall(ha, "forget_memory", { query: "User's name is Alex" }, ctx("t2"))) as { confirmation_required?: boolean };
+    await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: true }, ctx("t1"));
+    const second = (await handleToolCall(ha, "forget_memory", { query: "User's name is Alex", confirmed: true }, ctx("t2"))) as { confirmation_required?: boolean };
     expect(second.confirmation_required).toBe(true);
     expect(memory.deleteFact).not.toHaveBeenCalled();
   });
 
   it("deletes every id of a duplicate-content group", async () => {
     memory.getFacts = vi.fn().mockResolvedValue([fact("f-1", CANARY), fact("f-2", CANARY)]);
-    await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t1"));
-    await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t2"));
+    await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: true }, ctx("t1"));
+    await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: true }, ctx("t2"));
     expect(memory.deleteFact).toHaveBeenCalledWith("user-1", "f-1");
     expect(memory.deleteFact).toHaveBeenCalledWith("user-1", "f-2");
   });
@@ -1399,12 +1414,12 @@ describe("handleToolCall forget_memory", () => {
   it("reports failure when deletion fails, then a next-turn retry commits without a fresh confirm", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     memory.deleteFact = vi.fn().mockRejectedValueOnce(new Error("disk full")).mockResolvedValue(true);
-    await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t1"));
-    const failed = (await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t2"))) as { error?: string };
+    await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: true }, ctx("t1"));
+    const failed = (await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: true }, ctx("t2"))) as { error?: string };
     expect(failed.error).toBeDefined();
 
     previousTurn = ""; // The model said nothing after the failure.
-    const retry = (await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t3"))) as { success?: boolean };
+    const retry = (await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: true }, ctx("t3"))) as { success?: boolean };
     expect(retry.success).toBe(true);
   });
 
@@ -1412,7 +1427,7 @@ describe("handleToolCall forget_memory", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     memory.deleteFact = vi.fn().mockRejectedValue(new Error("disk full"));
     const message = "Forget my canary word";
-    const ask = (turnId: string, said: string) => handleToolCall(ha, "forget_memory", { query: CANARY }, { ...ctx(turnId), message: said });
+    const ask = (turnId: string, said: string) => handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: true }, { ...ctx(turnId), message: said });
     await ask("t1", message);
     expect(await ask("t2", "yes")).toMatchObject({ error: expect.stringContaining("may have to confirm once more") });
     expect(await ask("t3", message)).toMatchObject({ confirmation_required: true });
@@ -1421,27 +1436,27 @@ describe("handleToolCall forget_memory", () => {
   it("does not delete on the model's own retry in the turn that failed", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     memory.deleteFact = vi.fn().mockRejectedValueOnce(new Error("disk full")).mockResolvedValue(true);
-    await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t1"));
-    await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t2"));
-    expect(await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t2"))).toMatchObject({ confirmation_required: true });
+    await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: true }, ctx("t1"));
+    await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: true }, ctx("t2"));
+    expect(await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: true }, ctx("t2"))).toMatchObject({ confirmation_required: true });
     const older = { ...ctx("t2"), turnId: "t0", arrived: 0 };
-    expect(await handleToolCall(ha, "forget_memory", { query: CANARY }, older)).toMatchObject({ confirmation_required: true });
+    expect(await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: true }, older)).toMatchObject({ confirmation_required: true });
     expect(memory.deleteFact).toHaveBeenCalledTimes(1);
 
     previousTurn = ""; // The model said nothing after the failure.
-    expect(await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t3"))).toMatchObject({ success: true });
+    expect(await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: true }, ctx("t3"))).toMatchObject({ success: true });
   });
 
   it("counts a fact that is gone already as forgotten", async () => {
     memory.deleteFact = vi.fn().mockResolvedValue(false);
-    await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t1"));
-    const result = (await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t2"))) as { success?: boolean };
+    await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: true }, ctx("t1"));
+    const result = (await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: true }, ctx("t2"))) as { success?: boolean };
     expect(result.success).toBe(true);
   });
 
   describe("when it should be possible to put the memory back", () => {
     const forget = (turnId: string, query = CANARY) =>
-      handleToolCall(ha, "forget_memory", { query }, { ...ctx(turnId), keepForgotten: true });
+      handleToolCall(ha, "forget_memory", { query, confirmed: true }, { ...ctx(turnId), keepForgotten: true });
 
     beforeEach(() => {
       memory.hideFact = vi.fn().mockResolvedValue(true);
@@ -1481,15 +1496,15 @@ describe("handleToolCall forget_memory", () => {
 
   it("never logs what is to be forgotten", async () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
-    await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t1"));
-    await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t2"));
+    await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: true }, ctx("t1"));
+    await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: true }, ctx("t2"));
     expect(JSON.stringify(log.mock.calls)).not.toContain("bumblebee");
   });
 
   it("flags candidates and near-misses for extraction filtering too", async () => {
     // Near-miss: the suggestion is forget-flavored, so it must not be re-learned.
     const missCtx = ctx("t1");
-    await handleToolCall(ha, "forget_memory", { query: "my test canary word thing" }, missCtx);
+    await handleToolCall(ha, "forget_memory", { query: "my test canary word thing", confirmed: true }, missCtx);
     expect(missCtx.forgetTargets).toContain(CANARY);
 
     memory.getFacts = vi.fn().mockResolvedValue([
@@ -1497,7 +1512,7 @@ describe("handleToolCall forget_memory", () => {
       fact("f-bath", "User prefers the bathroom at 20 degrees"),
     ]);
     const ambCtx = ctx("t2");
-    await handleToolCall(ha, "forget_memory", { query: "user prefers at 20 degrees" }, ambCtx);
+    await handleToolCall(ha, "forget_memory", { query: "user prefers at 20 degrees", confirmed: true }, ambCtx);
     expect(ambCtx.forgetTargets).toEqual(
       expect.arrayContaining([
         "User prefers the bedroom at 20 degrees",
@@ -1507,9 +1522,9 @@ describe("handleToolCall forget_memory", () => {
   });
 
   it("flags the committed memory so extraction cannot re-learn it", async () => {
-    await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t1"));
+    await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: true }, ctx("t1"));
     const commitCtx = ctx("t2");
-    await handleToolCall(ha, "forget_memory", { query: CANARY }, commitCtx);
+    await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: true }, commitCtx);
     expect(commitCtx.forgetTargets).toContain(CANARY);
   });
 
@@ -1518,7 +1533,7 @@ describe("handleToolCall forget_memory", () => {
     // conversationId by design (ai_task.py), and gets the full tool set, so the
     // fall-through meant one generate_data run — including the camera-image
     // path — could erase a memory on the first call with nobody asked.
-    const result = (await handleToolCall(ha, "forget_memory", { query: CANARY }, { userId: "user-1", memory })) as {
+    const result = (await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: true }, { userId: "user-1", memory })) as {
       error?: string;
       success?: boolean;
     };
@@ -1529,13 +1544,13 @@ describe("handleToolCall forget_memory", () => {
 
   it("REFUSES the exact ai_task request shape (userId + customPrompt, no conversationId)", async () => {
     const aiTaskCtx = { userId: "user-1", memory }; // no conversationId, no turnId
-    const result = (await handleToolCall(ha, "forget_memory", { query: CANARY }, aiTaskCtx)) as { error?: string };
+    const result = (await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: true }, aiTaskCtx)) as { error?: string };
     expect(result.error).toBeDefined();
     expect(memory.deleteFact).not.toHaveBeenCalled();
   });
 
   it("still refuses when only turnId is missing", async () => {
-    const result = (await handleToolCall(ha, "forget_memory", { query: CANARY }, {
+    const result = (await handleToolCall(ha, "forget_memory", { query: CANARY, confirmed: true }, {
       conversationId: CONV, userId: "user-1", memory,
     })) as { error?: string };
     expect(result.error).toBeDefined();
@@ -1551,10 +1566,10 @@ describe("handleToolCall forget_memory", () => {
     const auto = { alias: "X", trigger: { platform: "time", at: "12:00" }, action: { service: "notify.foo" } };
 
     await handleToolCall(gateHa, "create_automation", auto, ctx("t1"));
-    await handleToolCall(gateHa, "forget_memory", { query: CANARY }, ctx("t1"));
+    await handleToolCall(gateHa, "forget_memory", { query: CANARY, confirmed: true }, ctx("t1"));
 
     // Confirming the forget must not create the automation.
-    const forget = (await handleToolCall(gateHa, "forget_memory", { query: CANARY }, ctx("t2"))) as { success?: boolean };
+    const forget = (await handleToolCall(gateHa, "forget_memory", { query: CANARY, confirmed: true }, ctx("t2"))) as { success?: boolean };
     expect(forget.success).toBe(true);
     expect(gateHa.createAutomation).not.toHaveBeenCalled();
 
@@ -1696,7 +1711,7 @@ describe("handleToolCall forget_memory — previewed memory vanishes before conf
   afterEach(() => vi.clearAllMocks());
 
   it("reports already_gone instead of targeting the replacement fact", async () => {
-    const preview = (await handleToolCall(ha, "forget_memory", { query: "User's name is Jure" }, ctx("t1"))) as {
+    const preview = (await handleToolCall(ha, "forget_memory", { query: "User's name is Jure", confirmed: true }, ctx("t1"))) as {
       confirmation_required?: boolean;
     };
     expect(preview.confirmation_required).toBe(true);
@@ -1704,7 +1719,7 @@ describe("handleToolCall forget_memory — previewed memory vanishes before conf
     // Extractor replaced the fact in between: old gone, new name stored.
     memory.getFacts = vi.fn().mockResolvedValue([fact("f-new", "User's name is HAL 9000")]);
 
-    const confirm = (await handleToolCall(ha, "forget_memory", { query: "User's name is Jure" }, ctx("t2"))) as {
+    const confirm = (await handleToolCall(ha, "forget_memory", { query: "User's name is Jure", confirmed: true }, ctx("t2"))) as {
       already_gone?: boolean;
       confirmation_required?: boolean;
       memory_to_forget?: string;
@@ -1722,10 +1737,10 @@ describe("handleToolCall forget_memory — previewed memory vanishes before conf
       clearConfirmation(CONV);
       vi.mocked(memory.deleteReplaced).mockClear();
       memory.getFacts = vi.fn().mockResolvedValue([fact("f-old", "Calibration -5")]);
-      await handleToolCall(ha, "forget_memory", { query: "Calibration -5" }, ctx("t1"));
+      await handleToolCall(ha, "forget_memory", { query: "Calibration -5", confirmed: true }, ctx("t1"));
       memory.getFacts = vi.fn().mockResolvedValue([fact("f-new", "Calibration 5")]);
-      await handleToolCall(ha, "forget_memory", { query: "Calibration 5" }, ctx("t2"));
-      expect(await handleToolCall(ha, "forget_memory", { query }, ctx("t3"))).toMatchObject({ already_gone: true });
+      await handleToolCall(ha, "forget_memory", { query: "Calibration 5", confirmed: true }, ctx("t2"));
+      expect(await handleToolCall(ha, "forget_memory", { query, confirmed: true }, ctx("t3"))).toMatchObject({ already_gone: true });
       expect(memory.deleteReplaced).toHaveBeenCalledWith("user-1", "Calibration -5");
       expect(memory.deleteFact).not.toHaveBeenCalled();
     }
@@ -1739,17 +1754,16 @@ describe("handleToolCall forget_memory — previewed memory vanishes before conf
           clearConfirmation(CONV);
           vi.mocked(memory.deleteReplaced).mockClear();
           memory.getFacts = vi.fn().mockResolvedValue(order.map((text) => fact(text, text)));
-          for (const text of order) await handleToolCall(ha, "forget_memory", { query: text }, ctx("t1"));
+          for (const text of order) await handleToolCall(ha, "forget_memory", { query: text, confirmed: true }, ctx("t1"));
           memory.getFacts = vi.fn().mockResolvedValue([fact("f-b7", "Bedroom sensor calibration -7"), ...left]);
           vi.mocked(memory.deleteFact).mockClear();
-          const first = await handleToolCall(ha, "forget_memory", { query }, ctx("t2"));
-          // What is no longer in use has to be named exactly before anything happens to it.
-          if (left.length === 0) {
-            expect(first).toMatchObject({ no_match: true, suggestions: expect.arrayContaining([kitchen]) });
-            expect((first as { suggestions: string[] }).suggestions[0]).toBe(kitchen);
-            expect(memory.deleteReplaced).not.toHaveBeenCalled();
-            await handleToolCall(ha, "forget_memory", { query: kitchen }, ctx("t2"));
-          }
+          const first = await handleToolCall(ha, "forget_memory", { query, confirmed: true }, ctx("t2"));
+          // It has to be named exactly before anything happens to it.
+          if (left.length === 0) expect((first as { suggestions: string[] }).suggestions[0]).toBe(kitchen);
+          else expect(first).toMatchObject({ confirmation_required: true, memory_to_forget: kitchen });
+          expect(memory.deleteReplaced).not.toHaveBeenCalled();
+          expect(memory.deleteFact).not.toHaveBeenCalled();
+          await handleToolCall(ha, "forget_memory", { query: kitchen, confirmed: true }, ctx("t2"));
           expect(vi.mocked(memory.deleteReplaced).mock.calls).toEqual(left.length ? [] : [["user-1", kitchen]]);
           expect(vi.mocked(memory.deleteFact).mock.calls).toEqual(left.length ? [["user-1", "f-kitchen"]] : []);
         }
@@ -1760,16 +1774,16 @@ describe("handleToolCall forget_memory — previewed memory vanishes before conf
   it("quotes the one that was named when several were replaced", async () => {
     const dogs = ["My dog is called Fido", "My dog is called Max"];
     memory.getFacts = vi.fn().mockResolvedValue(dogs.map((dog) => fact(dog, dog)));
-    for (const query of dogs) await handleToolCall(ha, "forget_memory", { query }, ctx("t1"));
+    for (const query of dogs) await handleToolCall(ha, "forget_memory", { query, confirmed: true }, ctx("t1"));
     memory.getFacts = vi.fn().mockResolvedValue([]);
     const again = { ...ctx("t2"), message: "" };
-    expect(await handleToolCall(ha, "forget_memory", { query: dogs[1] }, again)).toMatchObject({ memory_to_forget: dogs[1] });
+    expect(await handleToolCall(ha, "forget_memory", { query: dogs[1], confirmed: true }, again)).toMatchObject({ memory_to_forget: dogs[1] });
   });
 
   it("asks before it deletes what was replaced, too", async () => {
     const message = "Please forget that my name is Jure";
     const forget = (turnId: string, said = message) =>
-      handleToolCall(ha, "forget_memory", { query: "User's name is Jure" }, { ...ctx(turnId), message: said });
+      handleToolCall(ha, "forget_memory", { query: "User's name is Jure", confirmed: true }, { ...ctx(turnId), message: said });
     await forget("t1");
     memory.getFacts = vi.fn().mockResolvedValue([fact("f-new", "User's name is HAL 9000")]);
     expect(await forget("t2")).toMatchObject({ confirmation_required: true, memory_to_forget: "User's name is Jure" });
@@ -1779,9 +1793,9 @@ describe("handleToolCall forget_memory — previewed memory vanishes before conf
     expect(await forget("t2b", "yes")).toHaveProperty("error");
     vi.mocked(memory.deleteReplaced).mockClear();
     const older = { ...ctx("t2b"), turnId: "t0", arrived: 0 };
-    const asked = await handleToolCall(ha, "forget_memory", { query: "User's name is Jure" }, older);
+    const asked = await handleToolCall(ha, "forget_memory", { query: "User's name is Jure", confirmed: true }, older);
     expect(asked).toMatchObject({ confirmation_required: true, memory_to_forget: "User's name is Jure" });
-    const reworded = await handleToolCall(ha, "forget_memory", { query: "my name is jure" }, { ...older, turnId: "t0b" });
+    const reworded = await handleToolCall(ha, "forget_memory", { query: "my name is jure", confirmed: true }, { ...older, turnId: "t0b" });
     expect(reworded).toMatchObject({ no_match: true });
     expect((reworded as { suggestions: string[] }).suggestions[0]).toBe("User's name is Jure");
     expect(await forget("t3", "yes")).toMatchObject({ already_gone: true });
@@ -1790,7 +1804,7 @@ describe("handleToolCall forget_memory — previewed memory vanishes before conf
 
   it("leaves what was replaced where it can be put back, when that is wanted", async () => {
     const forget = (turnId: string, query: string) =>
-      handleToolCall(ha, "forget_memory", { query }, { ...ctx(turnId), keepForgotten: true });
+      handleToolCall(ha, "forget_memory", { query, confirmed: true }, { ...ctx(turnId), keepForgotten: true });
     await forget("t1", "User's name is Jure");
     memory.getFacts = vi.fn().mockResolvedValue([fact("f-new", "User's name is HAL 9000")]);
     const result = (await forget("t2", "User's name is Jure")) as { message: string };
@@ -1808,46 +1822,46 @@ describe("handleToolCall forget_memory — previewed memory vanishes before conf
   });
 
   it("does not let the turn teach back what it asks about", async () => {
-    await handleToolCall(ha, "forget_memory", { query: "User's name is Jure" }, ctx("t1"));
+    await handleToolCall(ha, "forget_memory", { query: "User's name is Jure", confirmed: true }, ctx("t1"));
     memory.getFacts = vi.fn().mockResolvedValue([fact("f-new", "User's name is HAL 9000")]);
     const again = { ...ctx("t2"), message: "" };
-    await handleToolCall(ha, "forget_memory", { query: "User's name is Jure" }, again);
+    await handleToolCall(ha, "forget_memory", { query: "User's name is Jure", confirmed: true }, again);
     expect(again.forgetTargets).toEqual(["User's name is Jure"]);
   });
 
   it("a request for a memory that is there is about that one, whatever was previewed", async () => {
     memory.getFacts = vi.fn().mockResolvedValue([fact("f-old", "User's dog is called Fido")]);
-    const preview = await handleToolCall(ha, "forget_memory", { query: "User's dog is called Fido" }, ctx("t0"));
+    const preview = await handleToolCall(ha, "forget_memory", { query: "User's dog is called Fido", confirmed: true }, ctx("t0"));
     expect(preview).toMatchObject({ confirmation_required: true });
     memory.getFacts = vi.fn().mockResolvedValue([fact("f-new", "User's dog is called Bruno")]);
-    const result = await handleToolCall(ha, "forget_memory", { query: "User's dog is called Bruno" }, ctx("t2"));
+    const result = await handleToolCall(ha, "forget_memory", { query: "User's dog is called Bruno", confirmed: true }, ctx("t2"));
     expect(result).toMatchObject({ confirmation_required: true, memory_to_forget: "User's dog is called Bruno" });
   });
 
   it("a yes counts only for the person it was asked", async () => {
-    const ana = await handleToolCall(ha, "forget_memory", { query: "User's name is Jure" }, ctx("t1"));
+    const ana = await handleToolCall(ha, "forget_memory", { query: "User's name is Jure", confirmed: true }, ctx("t1"));
     expect(ana).toMatchObject({ confirmation_required: true });
-    const bor = await handleToolCall(ha, "forget_memory", { query: "User's name is Jure" }, { ...ctx("t2"), userId: "user-2" });
+    const bor = await handleToolCall(ha, "forget_memory", { query: "User's name is Jure", confirmed: true }, { ...ctx("t2"), userId: "user-2" });
     expect(bor).toMatchObject({ confirmation_required: true });
     expect(memory.deleteFact).not.toHaveBeenCalled();
   });
 
   it("does not hijack an unrelated forget while another preview is stale", async () => {
-    await handleToolCall(ha, "forget_memory", { query: "User's name is Jure" }, ctx("t1"));
+    await handleToolCall(ha, "forget_memory", { query: "User's name is Jure", confirmed: true }, ctx("t1"));
     memory.getFacts = vi.fn().mockResolvedValue([
       fact("f-canary", "User's test canary word is bumblebee"),
     ]);
     // A different memory entirely → normal preview flow, not already_gone.
     const other = (await handleToolCall(
-      ha, "forget_memory", { query: "User's test canary word is bumblebee" }, ctx("t2")
+      ha, "forget_memory", { query: "User's test canary word is bumblebee", confirmed: true }, ctx("t2")
     )) as { already_gone?: boolean; confirmation_required?: boolean };
     expect(other.already_gone).toBeUndefined();
     expect(other.confirmation_required).toBe(true);
   });
 
   it("still commits normally when the previewed memory is still there", async () => {
-    await handleToolCall(ha, "forget_memory", { query: "User's name is Jure" }, ctx("t1"));
-    const confirm = (await handleToolCall(ha, "forget_memory", { query: "User's name is Jure" }, ctx("t2"))) as {
+    await handleToolCall(ha, "forget_memory", { query: "User's name is Jure", confirmed: true }, ctx("t1"));
+    const confirm = (await handleToolCall(ha, "forget_memory", { query: "User's name is Jure", confirmed: true }, ctx("t2"))) as {
       success?: boolean;
     };
     expect(confirm.success).toBe(true);
@@ -1873,7 +1887,7 @@ describe("handleToolCall forget_memory — a memory that is no longer in use", (
     const ctx: ToolContext = {
       conversationId, turnId: nextTurn(`kept-${++turns}`), userId: "user-1", memory: store, keepForgotten: who === "voice",
     };
-    return { ...((await handleToolCall(ha, "forget_memory", { query }, ctx)) as Result), targets: ctx.forgetTargets };
+    return { ...((await handleToolCall(ha, "forget_memory", { query, confirmed: true }, ctx)) as Result), targets: ctx.forgetTargets };
   };
   const learn = async (content: string, replaces?: string[]) =>
     (await store.addFacts("user-1", [{ content, category: "identity", replaces }]))[0]!;
@@ -1938,7 +1952,7 @@ describe("handleToolCall forget_memory — a memory that is no longer in use", (
     const ctx: ToolContext = {
       conversationId: CONV, turnId: nextTurn("twice"), userId: "user-1", memory: store, keepForgotten: true,
     };
-    await Promise.all([1, 2].map(() => handleToolCall(ha, "forget_memory", { query: REX }, ctx)));
+    await Promise.all([1, 2].map(() => handleToolCall(ha, "forget_memory", { query: REX, confirmed: true }, ctx)));
     expect(await kept()).toEqual([REX]);
     expect(await forget(REX, "signed in")).toMatchObject({ confirmation_required: true });
     expect(await kept()).toEqual([REX]);
@@ -1951,7 +1965,7 @@ describe("handleToolCall forget_memory — a memory that is no longer in use", (
       await learn(bruno);
       await forget(bruno, "signed in");
       const ctx: ToolContext = { conversationId: CONV, turnId: nextTurn(queries.join()), userId: "user-1", memory: store };
-      await Promise.all(queries.map((query) => handleToolCall(ha, "forget_memory", { query }, ctx)));
+      await Promise.all(queries.map((query) => handleToolCall(ha, "forget_memory", { query, confirmed: true }, ctx)));
       expect(await using()).toEqual([]);
       await learn(bruno);
       expect(await forget(bruno, "signed in")).toMatchObject({ confirmation_required: true });
@@ -1991,13 +2005,13 @@ describe("handleToolCall forget_memory — a memory that is no longer in use", (
             conversationId: CONV, turnId: nextTurn(`${who}-${hidden}-${again}`), userId: "user-1", memory: store,
             keepForgotten: who === "voice",
           };
-          const results = await Promise.all([kitchen, again].map((query) => handleToolCall(ha, "forget_memory", { query }, ctx)));
+          const results = await Promise.all([kitchen, again].map((query) => handleToolCall(ha, "forget_memory", { query, confirmed: true }, ctx)));
           expect(results).toEqual([expect.objectContaining({ success: true }), results[0]]);
           // Also when the second one comes after the first was answered.
-          expect(await handleToolCall(ha, "forget_memory", { query: again }, ctx)).toEqual(results[0]);
+          expect(await handleToolCall(ha, "forget_memory", { query: again, confirmed: true }, ctx)).toEqual(results[0]);
           expect(await using()).toEqual([bedroom]);
           // Another one that was asked about goes with the same yes, when it is named.
-          expect(await handleToolCall(ha, "forget_memory", { query: bedroom }, ctx)).toMatchObject({ success: true });
+          expect(await handleToolCall(ha, "forget_memory", { query: bedroom, confirmed: true }, ctx)).toMatchObject({ success: true });
           expect(await using()).toEqual([]);
           await store.clearUserFacts("user-1");
         }
@@ -2009,7 +2023,7 @@ describe("handleToolCall forget_memory — a memory that is no longer in use", (
     const [weekdays, weekend] = ["Kitchen lights turn on at 7 on weekdays", "Kitchen lights turn on at 7 on winter weekends"];
     const loose = "Kitchen lights turn on at 7";
     for (const who of ["signed in", "voice"] as const) {
-      for (const weekendInUse of [true, false]) {
+      for (const [weekendInUse, order] of [true, false].flatMap((b) => [[weekend, loose], [loose, weekend], [loose]].map((o) => [b, o] as const))) {
         clearConfirmation(CONV);
         await learn(weekdays);
         const id = await learn(weekend);
@@ -2017,12 +2031,14 @@ describe("handleToolCall forget_memory — a memory that is no longer in use", (
         await forget(weekdays, who);
         await forget(weekend, who); // "No, only the weekend one"
         const ctx: ToolContext = {
-          conversationId: CONV, turnId: nextTurn(`loose-${who}-${weekendInUse}`), userId: "user-1", memory: store,
+          conversationId: CONV, turnId: nextTurn(`loose-${who}-${weekendInUse}-${order}`), userId: "user-1", memory: store,
           keepForgotten: who === "voice",
         };
-        const results = await Promise.all([weekend, loose].map((query) => handleToolCall(ha, "forget_memory", { query }, ctx)));
-        expect(results).toEqual([expect.objectContaining({ success: true }), { ...(results[0] as Result), still_in_use: [weekdays] }]);
-        expect(await using()).toEqual([weekdays]);
+        const results = await Promise.all(order.map((query) => handleToolCall(ha, "forget_memory", { query, confirmed: true }, ctx)));
+        if (order[1] === loose) {
+          expect(results).toEqual([expect.objectContaining({ success: true }), { ...(results[0] as Result), note: "This call forgot no other memory." }]);
+        } else expect(results[0]).not.toHaveProperty("success");
+        expect(await using()).toEqual(weekendInUse && order.length === 1 ? expect.arrayContaining([weekdays, weekend]) : [weekdays]);
         await store.clearUserFacts("user-1");
       }
     }
@@ -2034,9 +2050,9 @@ describe("handleToolCall forget_memory — a memory that is no longer in use", (
     await learn(kitchen);
     await forget(kitchen, "signed in");
     const ctx: ToolContext = { conversationId: CONV, turnId: nextTurn("closer"), userId: "user-1", memory: store };
-    const first = await handleToolCall(ha, "forget_memory", { query: kitchen }, ctx);
+    const first = await handleToolCall(ha, "forget_memory", { query: kitchen, confirmed: true }, ctx);
     expect(first).toMatchObject({ success: true, forgotten: kitchen });
-    expect(await handleToolCall(ha, "forget_memory", { query: "kitchen lights on at 7" }, ctx)).toEqual(first);
+    expect(await handleToolCall(ha, "forget_memory", { query: "kitchen lights on at 7", confirmed: true }, ctx)).toEqual(first);
     expect(await kept()).toEqual([bedroom]);
   });
 
@@ -2044,10 +2060,23 @@ describe("handleToolCall forget_memory — a memory that is no longer in use", (
     await learn(REX);
     await forget(REX, "signed in");
     const ctx: ToolContext = { conversationId: CONV, turnId: nextTurn("anew"), userId: "user-1", memory: store };
-    expect(await handleToolCall(ha, "forget_memory", { query: REX }, ctx)).toMatchObject({ success: true });
+    expect(await handleToolCall(ha, "forget_memory", { query: REX, confirmed: true }, ctx)).toMatchObject({ success: true });
     await learn(REX); // in another conversation
-    expect(await handleToolCall(ha, "forget_memory", { query: REX }, ctx)).toMatchObject({ confirmation_required: true });
+    expect(await handleToolCall(ha, "forget_memory", { query: REX, confirmed: true }, ctx)).toMatchObject({ confirmation_required: true });
     expect(await using()).toEqual([REX]);
+  });
+
+  it("stays when the model only calls again to check, and goes with the yes after that", async () => {
+    await store.hideFact("user-1", await learn(REX));
+    const call = (turn: string, message: string, input = {}) =>
+      handleToolCall(ha, "forget_memory", { query: REX, ...input }, {
+        conversationId: CONV, turnId: nextTurn(turn), userId: "user-1", memory: store, message,
+      });
+    await call("check-1", "Delete the memory that the dog is called Rex for good.");
+    expect(await call("check-2", "Why do you still have that?")).toMatchObject({ confirmation_required: true, memory_to_forget: REX });
+    expect(await kept()).toEqual([REX]);
+    expect(await call("check-3", "Yes.", { confirmed: true })).toMatchObject({ success: true });
+    expect(await kept()).toEqual([]);
   });
 
   it("is told apart from one with the same words in another order", async () => {
@@ -2064,7 +2093,7 @@ describe("handleToolCall forget_memory — a memory that is no longer in use", (
           conversationId: CONV, turnId: nextTurn(`order-${who}-${bobInUse}`), userId: "user-1", memory: store,
           keepForgotten: who === "voice",
         };
-        const [first, second] = await Promise.all([alice, bob].map((query) => handleToolCall(ha, "forget_memory", { query }, ctx)));
+        const [first, second] = await Promise.all([alice, bob].map((query) => handleToolCall(ha, "forget_memory", { query, confirmed: true }, ctx)));
         expect(first).toMatchObject({ success: true, forgotten: alice });
         expect(second).toMatchObject(bobInUse ? { success: true, forgotten: bob } : { success: true, already_gone: true });
         expect(await using()).toEqual([]);

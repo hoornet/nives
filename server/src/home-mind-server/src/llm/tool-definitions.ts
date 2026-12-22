@@ -272,7 +272,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     name: "forget_memory",
     description:
-      "Forget ONE stored memory about the user. Use when the user asks you to forget, delete, or stop remembering a specific thing ('forget that…', 'delete the memory that…', 'that's no longer true'). Set 'query' to the EXACT text of the remembered fact as it appears in 'What You Remember About This User' — copied verbatim, never paraphrased and never translated. The FIRST call NEVER deletes anything: it returns a 'confirmation_required' preview quoting the memory, and relaying that preview IS how you ask the user; or it says that the memory is no longer in use, which you pass on. Only after the user agrees in their NEXT message do you call this again with the same query to actually forget it. One specific memory per call — NEVER loop it to wipe memories the user did not name. NOT for Home Assistant automations or devices (use delete_automation for those). 'Don't forget to X' is a request to REMEMBER or remind, never a reason to call this tool. The result says whether the memory can still be put back; pass that on.",
+      "Forget ONE stored memory about the user. Use when the user asks you to forget, delete, or stop remembering a specific thing ('forget that…', 'delete the memory that…', 'that's no longer true'). Set 'query' to the EXACT text of the remembered fact as it appears in 'What You Remember About This User' — copied verbatim, never paraphrased and never translated. The FIRST call NEVER deletes anything: it returns a 'confirmation_required' preview quoting the memory, and relaying that preview IS how you ask the user; or it says that the memory is no longer in use, which you pass on. Only after the user agrees in their NEXT message do you call this again, with the same query and 'confirmed' set to true, to actually forget it. A call without 'confirmed' never forgets anything. One specific memory per call — NEVER loop it to wipe memories the user did not name. NOT for Home Assistant automations or devices (use delete_automation for those). 'Don't forget to X' is a request to REMEMBER or remind, never a reason to call this tool. The result says whether the memory can still be put back; pass that on.",
     parameters: {
       type: "object",
       properties: {
@@ -280,6 +280,11 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
           type: "string",
           description:
             "The exact text of the remembered fact to forget, copied verbatim from 'What You Remember About This User' (or from a candidate returned by an earlier call). A memory that isn't listed there may have been forgotten or replaced before, with its text still kept: then the text quoted for it earlier in the conversation, or else the statement worded like the listed memories.",
+        },
+        confirmed: {
+          type: "boolean",
+          description:
+            "true ONLY when you asked the user about exactly this memory and their latest message says yes. Leave it out in every other call: the first one, and also when the user asks something, says no or names another memory.",
         },
       },
       required: ["query"],

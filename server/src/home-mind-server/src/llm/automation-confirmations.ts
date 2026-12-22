@@ -334,6 +334,12 @@ export function isConfirmed(
   return false;
 }
 
+/** Whether the user was asked about this and has written since. Unlike isConfirmed it uses nothing up. */
+export function wasAsked(conversationId: string, toolName: string, turn: Turn, memory: string): boolean {
+  const entry = pending.get(slotKey(conversationId, toolName, {}, memory));
+  return entry !== undefined && Date.now() - entry.createdAt <= TTL_MS && answers(entry, turn);
+}
+
 /**
  * Put a consumed confirmation back after the confirmed change FAILED to apply
  * (Home Assistant rejected the payload, say). The user already said yes; the

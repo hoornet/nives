@@ -14,6 +14,7 @@ import {
   pendingMemories,
   clearIdentity,
   rearmConfirmation,
+  wasAsked,
 } from "./automation-confirmations.js";
 import {
   resolveForgetQuery,
@@ -80,6 +81,7 @@ export interface ToolContext extends Partial<Turn> {
  * would leave the one the user means in use, and a yes to it would be nobody's.
  */
 async function notInUseResult(
+  input: Record<string, unknown>,
   ctx: ToolContext,
   memory: IMemoryStore,
   userId: string,
@@ -107,15 +109,10 @@ async function notInUseResult(
   }
   // Only hidden. With the user's yes it goes for good.
   const turn = { ...ctx, turnId: ctx.turnId ?? "" };
-  if (!isConfirmed(conversationId, "forget_memory", {}, turn, text)) {
-    recordPreview(conversationId, "forget_memory", {}, turn, text);
-    return {
-      confirmation_required: true,
-      memory_to_forget: text,
-      message:
-        'This memory was forgotten or replaced before and has not been used since. Earlier replies that said so were RIGHT: do NOT take them back or apologize for them. Only its text is still kept, so that it can be put back, and it is deleted by itself within 30 days. Tell the user that, quoting "memory_to_forget" word for word, and ask whether to delete it for good now; that has not happened yet. Then STOP. After they say yes in their NEXT message, call forget_memory again with "query" set to that exact text.',
-    };
-  }
+  const ask = askFirst(input, query, conversationId, turn, text,
+    'This memory was forgotten or replaced before and has not been used since. Earlier replies that said so were RIGHT: do NOT take them back or apologize for them. Only its text is still kept, so that it can be put back, and it is deleted by itself within 30 days. Tell the user that, quoting "memory_to_forget" word for word, and ask whether to delete it for good now; that has not happened yet. Then STOP. After they say yes in their NEXT message, call forget_memory again with "query" set to that exact text and "confirmed" set to true.'
+  );
+  if (ask) return ask;
   try {
     await memory.deleteReplaced(userId, text);
   } catch (err) {
@@ -125,6 +122,38 @@ async function notInUseResult(
   }
   clearIdentity(conversationId, "forget_memory", text);
   return settle(ctx, text, { success: true, already_gone: true, message: NO_LONGER_STORED });
+}
+
+/**
+ * What to tell the model as long as the user hasn't agreed to forget exactly
+ * this memory; null once they have.
+ *
+ * Coming back after the user wrote something is not enough: the model also
+ * calls again to check what it said before ("Why do you still have that?"), or
+ * names one that merely resembles this memory. So the call has to say that they
+ * agreed, and name the memory by its exact text. One that doesn't leaves the
+ * question open, and the right call can follow in the same turn.
+ */
+function askFirst(
+  input: Record<string, unknown>,
+  query: string,
+  conversationId: string,
+  turn: Turn,
+  text: string,
+  preview: string
+): Record<string, unknown> | null {
+  const agreed = String(input.confirmed).toLowerCase() === "true" && factKey(query) === factKey(text);
+  if (!agreed && wasAsked(conversationId, "forget_memory", turn, text)) {
+    return {
+      confirmation_required: true,
+      memory_to_forget: text,
+      message:
+        'The user was already asked whether to forget this memory. If their LATEST message says yes to that, it is NOT done yet: call forget_memory once more NOW, with "query" set to the exact text in "memory_to_forget" and "confirmed" set to true. If it says anything else (no, a question, another wish), do NOT call again for this memory: it stays as it was, so answer what they said and never claim that it was forgotten. What you told them about it before was right.',
+    };
+  }
+  if (isConfirmed(conversationId, "forget_memory", {}, turn, text)) return null;
+  recordPreview(conversationId, "forget_memory", {}, turn, text);
+  return { confirmation_required: true, memory_to_forget: text, message: preview };
 }
 
 const NO_LONGER_STORED =
@@ -614,7 +643,7 @@ async function forgetMemory(input: Record<string, unknown>, ctx?: ToolContext): 
   // Before matching anything: does this name a memory that was previewed and
   // removed in the meantime, or one that was forgotten before? Then never
   // re-target whatever is left.
-  const notInUse = await notInUseResult(ctx, memory, userId, query, hidden, kept);
+  const notInUse = await notInUseResult(input, ctx, memory, userId, query, hidden, kept);
   if (notInUse) return notInUse;
 
   // What this turn has settled is matched as if it were still there. Without it the same request
@@ -658,8 +687,7 @@ async function forgetMemory(input: Record<string, unknown>, ctx?: ToolContext): 
   const found = resolution.status === "match" ? [resolution.group] : resolution.candidates;
   const done = found.map((c) => isSettled(c.content)).find((s) => s !== undefined);
   if (done) {
-    const others = found.map((c) => c.content).filter((c) => !isSettled(c));
-    return others.length > 0 ? { ...done.result, still_in_use: others } : done.result;
+    return found.length > 1 ? { ...done.result, note: "This call forgot no other memory." } : done.result;
   }
 
   if (resolution.status === "ambiguous") {
@@ -696,15 +724,10 @@ async function forgetMemory(input: Record<string, unknown>, ctx?: ToolContext): 
         "This request isn't part of an ongoing conversation, so the user cannot be asked to confirm — and memories are only ever deleted after they confirm. NOTHING was deleted. If a person wants this memory removed, they need to ask in a normal conversation.",
     };
   }
-  if (!isConfirmed(conversationId, "forget_memory", input, { ...ctx, turnId }, group.content)) {
-    recordPreview(conversationId, "forget_memory", input, { ...ctx, turnId }, group.content);
-    return {
-      confirmation_required: true,
-      memory_to_forget: group.content,
-      message:
-        'This is a PREVIEW — NOTHING has been forgotten yet (this is expected, not an error, so do NOT retry or reword in this turn). Tell the user you will forget exactly this memory, quoting "memory_to_forget" word for word, and ask them to confirm. ALWAYS answer in the language the user has been speaking — the stored memory\'s language is data, never a reason to switch. Then STOP. After they say yes in their NEXT message, call forget_memory again with "query" set to that exact text to actually forget it. Never tell the user a memory is forgotten until a call returns "success": true. If they say no, just acknowledge — nothing needs cancelling.',
-    };
-  }
+  const ask = askFirst(input, query, conversationId, { ...ctx, turnId }, group.content,
+    'This is a PREVIEW — NOTHING has been forgotten yet (this is expected, not an error, so do NOT retry or reword in this turn). Tell the user you will forget exactly this memory, quoting "memory_to_forget" word for word, and ask them to confirm. ALWAYS answer in the language the user has been speaking — the stored memory\'s language is data, never a reason to switch. Then STOP. After they say yes in their NEXT message, call forget_memory again with "query" set to that exact text and "confirmed" set to true to actually forget it. Never tell the user a memory is forgotten until a call returns "success": true. If they say no, just acknowledge — nothing needs cancelling.'
+  );
+  if (ask) return ask;
 
   const keep = keeps(ctx, group.content);
   try {
