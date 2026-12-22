@@ -30,6 +30,7 @@ const TEXT = {
     saving: "Saving…",
     deleteNow: "Delete now",
     notPutBack: "That one can't be put back: the same thing is already remembered, or it is gone.",
+    notDeleted: "That one is in use again, so it wasn't deleted.",
     failed: "That didn't work. Try again in a moment.",
     noSecrets: "Nives doesn't keep door, alarm or Wi-Fi codes, PINs or passwords. Write it without the code.",
     hidden: "Hidden here: a code, PIN or password. Nives no longer keeps these.",
@@ -80,6 +81,7 @@ const TEXT = {
     saving: "Shranjujem …",
     deleteNow: "Izbriši zdaj",
     notPutBack: "Tega ni mogoče vrniti: enako je že zapomnjeno ali pa ga ni več.",
+    notDeleted: "To je spet v rabi, zato ni izbrisano.",
     failed: "Ni uspelo. Poskusite čez trenutek.",
     noSecrets: "Nives ne hrani kod za vrata, alarm ali Wi-Fi, PIN-ov in gesel. Napišite brez kode.",
     hidden: "Tukaj skrito: koda, PIN ali geslo. Nives tega ne hrani več.",
@@ -264,7 +266,7 @@ function goneRow(which, fact, note) {
       })
     );
   }
-  buttons.push(el("button", { type: "button", class: "danger", text: t.deleteNow, onclick: () => act("DELETE", base) }));
+  buttons.push(el("button", { type: "button", class: "danger", text: t.deleteNow, onclick: () => act("DELETE", base, undefined, t.notDeleted) }));
   return el("li", {}, [
     el("span", { class: hidden ? "text muted" : "text" }, [hidden ? t.hidden : fact.content, el("small", { text: note })]),
     ...(readOnly ? [] : [el("span", { class: "buttons" }, buttons)]),

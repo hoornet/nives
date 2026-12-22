@@ -274,6 +274,28 @@ describe("the memory page", () => {
       expect(household.forgotten).toEqual([]);
     });
 
+    it("does what was asked when the page shown is out of date, or says that it didn't", async () => {
+      const twenty = await learn("default", "Heating at 20 degrees");
+      const rex = await learn("default", "The dog is called Rex", [twenty!]);
+      const remove = (path: string) =>
+        fetch(`${url}/api/memories/household/${path}`, { method: "DELETE", headers: { ...PAGE, ...ANA } });
+
+      // Forgotten by voice after the page was opened: it goes for good all the same.
+      await memory.hideFact("default", rex!);
+      expect((await remove(`facts/${rex}`)).status).toBe(200);
+      expect(await memory.getReplaced("default")).toEqual([]);
+
+      // Put back meanwhile: in use again, so "Delete now" doesn't take it away.
+      const tea = await learn("default", "Ana likes tea");
+      await memory.hideFact("default", tea!);
+      await memory.restoreFact("default", tea!);
+      const refused = await remove(`replaced/${tea}`);
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toEqual({ error: "in use" });
+      expect(await memory.getFacts("default")).toHaveLength(1);
+      expect((await remove("replaced/nothing")).status).toBe(404);
+    });
+
     it("refuses changes without its own header, and bodies that aren't plain text facts", async () => {
       const id = await learn("default", "The dog is called Rex");
       expect((await fetch(`${url}/api/memories/household/facts/${id}`, { method: "DELETE", headers: ANA })).status).toBe(403);

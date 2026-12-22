@@ -1257,6 +1257,7 @@ describe("handleToolCall forget_memory", () => {
     clearConfirmation(CONV);
     memory = {
       getFacts: vi.fn().mockResolvedValue([fact("f-1", CANARY)]),
+      getReplaced: vi.fn().mockResolvedValue([]),
       deleteFact: vi.fn().mockResolvedValue(true),
       mark: () => 0,
       goneSince: () => [],
@@ -1667,10 +1668,24 @@ describe("handleToolCall forget_memory — previewed memory vanishes before conf
     conversationId: CONV, turnId: nextTurn(turnId), userId: "user-1", memory,
   });
 
+  /** What the tests below replace. The handler only asks about these once they are no longer in use. */
+  const REPLACED = [
+    "User's name is Jure",
+    "Calibration -5",
+    "Bedroom sensor calibration -5",
+    "Kitchen sensor calibration -5",
+    "My dog is called Fido",
+    "My dog is called Max",
+    "The alarm code is 4711",
+  ];
+
   beforeEach(() => {
     clearConfirmation(CONV);
     memory = {
       getFacts: vi.fn().mockResolvedValue([fact("f-old", "User's name is Jure")]),
+      getReplaced: vi.fn().mockResolvedValue(
+        REPLACED.map((content) => ({ id: content, content, category: "identity", replacedAt: new Date(), forgotten: false }))
+      ),
       deleteFact: vi.fn().mockResolvedValue(true),
       deleteReplaced: vi.fn().mockResolvedValue(undefined),
       mark: () => 0,
@@ -1827,6 +1842,122 @@ describe("handleToolCall forget_memory — previewed memory vanishes before conf
     };
     expect(confirm.success).toBe(true);
     expect(memory.deleteFact).toHaveBeenCalledWith("user-1", "f-old");
+  });
+});
+
+describe("handleToolCall forget_memory — a memory that is no longer in use", () => {
+  const CONV = "conv-forget-kept";
+  const ha = {} as unknown as HomeAssistantClient;
+  const REX = "The dog is called Rex";
+  let dir: string;
+  let store: SqliteMemoryStore;
+  let turns = 0;
+
+  type Result = { success?: boolean; confirmation_required?: boolean; no_match?: boolean; memory_to_forget?: string; message: string };
+  /** One message of the user, in which the model calls the tool. */
+  const forget = async (query: string, who: "signed in" | "voice", conversationId = CONV) => {
+    const ctx: ToolContext = {
+      conversationId, turnId: nextTurn(`kept-${++turns}`), userId: "user-1", memory: store, keepForgotten: who === "voice",
+    };
+    return { ...((await handleToolCall(ha, "forget_memory", { query }, ctx)) as Result), targets: ctx.forgetTargets };
+  };
+  const learn = async (content: string, replaces?: string[]) =>
+    (await store.addFacts("user-1", [{ content, category: "identity", replaces }]))[0]!;
+  const kept = async () => (await store.getReplaced("user-1")).map((r) => r.content);
+
+  beforeEach(() => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    clearConfirmation(CONV);
+    clearConfirmation("another");
+    dir = mkdtempSync(path.join(tmpdir(), "forget-"));
+    store = new SqliteMemoryStore(path.join(dir, "memory.db"));
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("is deleted for good when someone signed in asks for it again", async () => {
+    await learn(REX, [await learn("The dog is called Max")]);
+    await forget(REX, "voice");
+    expect(await forget(REX, "voice")).toMatchObject({ success: true });
+    expect(await kept()).toEqual([REX, "The dog is called Max"]);
+
+    // The words need not be the very same.
+    await learn("Ana likes tea in the morning");
+    const asked = await forget("dog is called Rex", "signed in", "another");
+    expect(asked).toMatchObject({ confirmation_required: true, memory_to_forget: REX, targets: [REX] });
+    expect(await kept()).toHaveLength(2);
+    expect(await forget(REX, "signed in", "another")).toMatchObject({ success: true, targets: [REX] });
+    expect(await kept()).toEqual([]);
+    expect((await store.getFacts("user-1")).map((f) => f.content)).toEqual(["Ana likes tea in the morning"]);
+    expect(await forget(REX, "signed in", "another")).toMatchObject({ no_match: true });
+  });
+
+  it("is not offered in place of one in use that says nearly the same", async () => {
+    await store.hideFact("user-1", await learn(REX));
+    await learn("The dog is called Bruno");
+    expect(await forget(REX, "signed in")).toMatchObject({ confirmation_required: true, memory_to_forget: REX });
+    clearConfirmation(CONV);
+    expect(await forget("dog is called Bruno", "signed in")).toMatchObject({ memory_to_forget: "The dog is called Bruno" });
+    clearConfirmation(CONV);
+    expect(await forget("dog is called Rex", "signed in")).toMatchObject({ memory_to_forget: REX });
+  });
+
+  it("stays where it can be put back when nobody signed in asks again", async () => {
+    await store.hideFact("user-1", await learn(REX));
+    const again = await forget(REX, "voice");
+    expect(again).toMatchObject({ success: true, already_gone: true, targets: [REX] });
+    expect(again.message).toMatch(/Nives page/);
+    expect(await kept()).toEqual([REX]);
+  });
+
+  it("needs a yes of its own, also after the model asked to forget it twice at once", async () => {
+    await learn(REX);
+    await forget(REX, "voice");
+    const ctx: ToolContext = {
+      conversationId: CONV, turnId: nextTurn("twice"), userId: "user-1", memory: store, keepForgotten: true,
+    };
+    await Promise.all([1, 2].map(() => handleToolCall(ha, "forget_memory", { query: REX }, ctx)));
+    expect(await kept()).toEqual([REX]);
+    expect(await forget(REX, "signed in")).toMatchObject({ confirmation_required: true });
+    expect(await kept()).toEqual([REX]);
+  });
+
+  it("is known by its text when a newer one took its place, in any conversation", async () => {
+    await learn("Heating at 20 degrees", [await learn("Heating at 22 degrees")]);
+    const asked = await forget("Heating at 22 degrees", "signed in");
+    expect(asked).toMatchObject({ confirmation_required: true, memory_to_forget: "Heating at 22 degrees" });
+    expect(await forget("Heating at 22 degrees", "signed in")).toMatchObject({ success: true });
+    expect(await kept()).toEqual([]);
+    expect(await store.getFacts("user-1")).toHaveLength(1);
+  });
+
+  it("is said to be on the page perhaps, when nothing matches and some were forgotten", async () => {
+    await learn("Ana likes tea in the morning");
+    expect((await forget("User's bicycle is red", "signed in")).message).not.toMatch(/Nives page/);
+    await store.hideFact("user-1", await learn(REX));
+    const result = await forget("User's bicycle is red", "signed in");
+    expect(result).toMatchObject({ no_match: true });
+    expect(result.message).toMatch(/Nives page/);
+    expect(JSON.stringify(result)).not.toContain("Rex");
+  });
+
+  it("is not said to be there still once it was deleted on the page", async () => {
+    const id = await learn(REX);
+    expect(await forget(REX, "voice")).toMatchObject({ confirmation_required: true });
+    await store.deleteFact("user-1", id);
+    const result = await forget(REX, "voice");
+    expect(result).toMatchObject({ success: true, already_gone: true });
+    expect(result.message).not.toMatch(/put back|30 days|Nives page/);
+  });
+
+  it("needs no second question when nothing of it is left", async () => {
+    const id = await learn(REX);
+    await forget(REX, "signed in");
+    await store.deleteFact("user-1", id);
+    expect(await forget(REX, "signed in")).toMatchObject({ success: true, already_gone: true });
   });
 });
 

@@ -279,7 +279,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
         query: {
           type: "string",
           description:
-            "The exact text of the remembered fact to forget, copied verbatim from 'What You Remember About This User' (or from a candidate returned by an earlier call).",
+            "The exact text of the remembered fact to forget, copied verbatim from 'What You Remember About This User' (or from a candidate returned by an earlier call). A memory that isn't listed there may have been forgotten or replaced before, with its text still kept: then the text quoted for it earlier in the conversation, or else the statement worded like the listed memories.",
         },
       },
       required: ["query"],

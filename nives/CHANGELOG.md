@@ -2,8 +2,8 @@
 
 ## 2.15.0
 
-- **A memory forgotten by voice can be put back.** When someone who isn't signed in to Home Assistant asks Nives to forget something, for example at a voice satellite, Nives stops using it at once, and the Nives page in the sidebar lists it for 30 days. You can put it back there or delete it right away. Nives tells you so when it confirms.
-- When you ask in the app or on the dashboard, a memory is still deleted at once, with its earlier versions. So is a door, alarm or Wi-Fi code, PIN or password Nives recognises, whoever asks.
+- **A memory forgotten by voice can be put back.** When someone who isn't signed in to Home Assistant asks Nives to forget something, for example at a voice satellite, Nives takes it out of use, and the Nives page in the sidebar lists it for 30 days. You can put it back there or delete it right away. Nives tells you so when it confirms.
+- When you ask in the app or on the dashboard, a memory is still deleted at once, with its earlier versions, also one that someone had Nives forget by voice before. So is a door, alarm or Wi-Fi code, PIN or password Nives recognises, whoever asks.
 - Home Assistant will ask for one restart, as with every update. Until then, a memory you have Nives forget in the app or on the dashboard is kept on the page as well. Server 0.24.0.
 
 ## 2.14.0

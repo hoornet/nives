@@ -15,7 +15,7 @@ import Database from "better-sqlite3";
 import { factKey } from "./fact-resolution.js";
 import { selectFacts } from "./fact-selection.js";
 import type { FactSource, IMemoryStore } from "./interface.js";
-import type { ExtractedFact, Fact, FactCategory } from "./types.js";
+import type { ExtractedFact, Fact, FactCategory, ReplacedFact } from "./types.js";
 
 /** How long a replaced or hidden fact stays in the file. */
 export const REPLACED_FACT_DAYS = 30;
@@ -71,20 +71,6 @@ export interface ImportRecord {
   duplicates: number;
   /** Someone chose to start without the earlier memories, which could not be read. */
   startedFresh?: true;
-}
-
-/** A fact another one replaced, or one that was forgotten, kept hidden for a while. */
-export interface ReplacedFact {
-  id: string;
-  content: string;
-  category: FactCategory;
-  replacedAt: Date;
-  /** Someone asked to forget it; nothing took its place. */
-  forgotten: boolean;
-  /** What replaced it, while that is still there. */
-  replacedBy?: string;
-  /** The id of that fact. */
-  replacedById?: string;
 }
 
 /** The memory the integration uses for the whole house, as it last said. */
@@ -232,10 +218,11 @@ export class SqliteMemoryStore implements IMemoryStore {
   async deleteFact(userId: string, factId: string): Promise<boolean> {
     this.refuseWhilePending();
     return this.db.transaction(() => {
+      // Also one that was hidden since it was looked up: it was to go for good.
       const fact = this.db
         .prepare(
           `SELECT f.owner, f.key FROM facts f JOIN owners o ON o.id = f.owner
-           WHERE o.user_id = ? AND f.id = ? AND f.replaced_at IS NULL`
+           WHERE o.user_id = ? AND f.id = ?`
         )
         .get(userId, factId) as { owner: number; key: string } | undefined;
       if (!fact) return false;
@@ -388,37 +375,7 @@ export class SqliteMemoryStore implements IMemoryStore {
         .prepare("SELECT 1 FROM facts WHERE owner = ? AND key = ? AND replaced_at IS NULL")
         .get(fact.owner, fact.key);
       if (same) return null;
-      // Corrected more than once: the last one in the chain is the one shown now,
-      // unless it was forgotten since.
-      const step = this.db.prepare(
-        "SELECT id, content, replaced_by, replaced_at FROM facts WHERE id = ? AND owner = ?"
-      );
-      const seen = new Set<string>();
-      let next = fact.replaced_by;
-      let last: { id: string; content: string; replaced_by: string | null; replaced_at: string | null } | undefined;
-      while (next !== null && !seen.has(next)) {
-        seen.add(next);
-        const row = step.get(next, fact.owner) as typeof last;
-        if (!row) break;
-        last = row;
-        if (row.replaced_at === null) break;
-        next = row.replaced_by;
-      }
-      if (last) {
-        // Also when it is hidden already: putting that one back later has to hide
-        // this one again, or both versions would be in use.
-        this.db
-          .prepare(
-            "UPDATE facts SET replaced_by = ?, replaced_at = coalesce(replaced_at, ?), forgotten = 0 WHERE id = ?"
-          )
-          .run(factId, now, last.id);
-      }
-      this.db
-        .prepare(
-          "UPDATE facts SET replaced_by = NULL, replaced_at = NULL, forgotten = 0, confirmed_at = ? WHERE id = ?"
-        )
-        .run(now, factId);
-      return { gone: last?.replaced_at === null ? last.content : undefined };
+      return { gone: this.bringBack(fact.owner, factId, fact.replaced_by, now) };
     })();
     if (!result) return false;
     if (result.gone !== undefined) this.noteDeparture({ userId, content: result.gone });
@@ -577,7 +534,65 @@ export class SqliteMemoryStore implements IMemoryStore {
     return this.db.prepare("SELECT id FROM owners WHERE user_id = ?").pluck().get(userId) as number;
   }
 
-  /** Store a fact, or confirm the live one that says the same. */
+  /**
+   * Put a hidden fact back in use. What stood in its place, at the end of the
+   * chain of corrections, is hidden behind it; returns that one's text if it was
+   * in use until now.
+   */
+  private bringBack(owner: number, id: string, replacedBy: string | null, now: string): string | undefined {
+    const step = this.db.prepare("SELECT id, content, replaced_by, replaced_at FROM facts WHERE id = ? AND owner = ?");
+    const seen = new Set<string>();
+    let next = replacedBy;
+    let last: { id: string; content: string; replaced_by: string | null; replaced_at: string | null } | undefined;
+    while (next !== null && !seen.has(next)) {
+      seen.add(next);
+      const row = step.get(next, owner) as typeof last;
+      if (!row) break;
+      last = row;
+      if (row.replaced_at === null) break;
+      next = row.replaced_by;
+    }
+    if (last) {
+      // Also when it is hidden already, because it was forgotten: putting that one
+      // back later has to hide this one again, or both versions would be in use.
+      this.db
+        .prepare(
+          "UPDATE facts SET replaced_by = ?, replaced_at = coalesce(replaced_at, ?), forgotten = 0 WHERE id = ?"
+        )
+        .run(id, now, last.id);
+    }
+    this.db
+      .prepare("UPDATE facts SET replaced_by = NULL, replaced_at = NULL, forgotten = 0, confirmed_at = ? WHERE id = ?")
+      .run(now, id);
+    return last?.replaced_at === null ? last.content : undefined;
+  }
+
+  /**
+   * The hidden fact to bring back when this is told again: one that was
+   * forgotten, or an earlier version of one. A new copy would stand beside that
+   * chain, and putting something from it back would leave both in use.
+   */
+  private forgottenCopy(owner: number, key: string): { id: string; replaced_by: string | null } | undefined {
+    return this.db
+      .prepare(
+        `WITH RECURSIVE chain(start, id) AS (
+           SELECT id, id FROM facts WHERE owner = @owner AND key = @key AND replaced_at >= @kept
+           UNION
+           SELECT chain.start, f.replaced_by FROM chain JOIN facts f ON f.id = chain.id
+           WHERE f.replaced_by IS NOT NULL
+         )
+         SELECT f.id, f.replaced_by
+         FROM chain JOIN facts last ON last.id = chain.id JOIN facts f ON f.id = chain.start
+         WHERE last.forgotten = 1
+         ORDER BY f.id = last.id DESC, f.replaced_at DESC LIMIT 1`
+      )
+      .get({ owner, key, kept: expiryCutoff() }) as { id: string; replaced_by: string | null } | undefined;
+  }
+
+  /**
+   * Store a fact, or confirm the live one that says the same. One that was
+   * forgotten and is still kept comes back; that counts as new.
+   */
   private put(owner: number, row: NewRow): { id: string; isNew: boolean } {
     const key = factKey(row.content);
     const existing = this.db
@@ -587,6 +602,11 @@ export class SqliteMemoryStore implements IMemoryStore {
     if (existing) {
       this.db.prepare("UPDATE facts SET confirmed_at = ? WHERE id = ?").run(row.createdAt, existing);
       return { id: existing, isNew: false };
+    }
+    const forgotten = this.forgottenCopy(owner, key);
+    if (forgotten) {
+      this.bringBack(owner, forgotten.id, forgotten.replaced_by, row.createdAt);
+      return { id: forgotten.id, isNew: true };
     }
     const id = randomUUID();
     this.db

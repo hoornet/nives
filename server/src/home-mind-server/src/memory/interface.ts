@@ -3,7 +3,7 @@
  * Conversation history is handled separately by IConversationStore.
  */
 
-import type { ExtractedFact, Fact, FactCategory } from "./types.js";
+import type { ExtractedFact, Fact, FactCategory, ReplacedFact } from "./types.js";
 
 /** How a fact got here: from a conversation, by hand, or from another memory. */
 export type FactSource = "learned" | "typed" | "merged" | "migrated";
@@ -21,8 +21,8 @@ export interface IMemoryStore {
   /** Store one typed-in fact; null if it was already there. */
   addFactIfNew(userId: string, content: string, category: FactCategory): Promise<string | null>;
   /**
-   * Delete a fact and the earlier versions it replaced. False means there is no
-   * such fact; a delete that failed throws.
+   * Delete a fact, in use or hidden, and the earlier versions it replaced. False
+   * means there is no such fact; a delete that failed throws.
    */
   deleteFact(userId: string, factId: string): Promise<boolean>;
   /**
@@ -31,6 +31,8 @@ export interface IMemoryStore {
    * is no such fact.
    */
   hideFact(userId: string, factId: string): Promise<boolean>;
+  /** The facts that are hidden and still kept, replaced or forgotten, the most recent first. */
+  getReplaced(userId: string): Promise<ReplacedFact[]>;
   /** Delete hidden, replaced facts with this content. */
   deleteReplaced(userId: string, content: string): Promise<void>;
   /** Delete everything; returns how many facts there were. */

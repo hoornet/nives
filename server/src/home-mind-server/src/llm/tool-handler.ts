@@ -66,8 +66,12 @@ export interface ToolContext extends Partial<Turn> {
  * name the user just set. It is caught by the gate (a mismatched identity only
  * re-previews, never deletes), but proposing that at all is wrong. The user's
  * intent is already satisfied here, so say so.
+ *
+ * The same goes for a memory forgotten earlier and still kept on the memory
+ * page, whoever asked for that and in whichever conversation. What the user is
+ * told depends on what is really still there, so that is looked up, never assumed.
  */
-async function alreadyGoneResult(
+async function notInUseResult(
   ctx: ToolContext,
   memory: IMemoryStore,
   userId: string,
@@ -79,22 +83,34 @@ async function alreadyGoneResult(
   const present = new Set(facts.map((f) => factKey(f.content)));
   const wanted = factKey(query);
   if (present.has(wanted)) return null; // names a memory that is there
-  const replaced = pendingMemories(conversationId).filter((old) => !present.has(factKey(old)));
-  // The very same text first. Anything looser goes by the key, which keeps two alike memories further apart.
+  const previewed = pendingMemories(conversationId).filter((old) => !present.has(factKey(old)));
+  const kept = await memory.getReplaced(userId);
+  // The very same text first. Anything looser goes by the key, which keeps two alike memories further apart,
+  // and a forgotten one the user wasn't just asked about has to fit better than every one in use.
+  const likeness = (content: string) => contentSimilarity(query, factKey(content));
+  const closest = (contents: string[]) =>
+    contents.filter((c) => likeness(c) >= MATCH_THRESHOLD).sort((x, y) => likeness(y) - likeness(x))[0];
+  const inUse = Math.max(0, ...facts.map((f) => likeness(f.content)));
   const text =
-    replaced.find((old) => factKey(old) === wanted) ??
-    replaced.find((old) => contentSimilarity(query, factKey(old)) >= MATCH_THRESHOLD);
+    [...previewed, ...kept.map((r) => r.content)].find((old) => factKey(old) === wanted) ??
+    closest(previewed) ??
+    closest(kept.filter((r) => r.forgotten && likeness(r.content) > inUse).map((r) => r.content));
   if (text === undefined) return null;
   noteForgetTargets(ctx, text);
+  if (!kept.some((r) => factKey(r.content) === factKey(text))) {
+    clearIdentity(conversationId, "forget_memory", text);
+    return { success: true, already_gone: true, message: NO_LONGER_STORED };
+  }
   if (keeps(ctx, text)) {
     clearIdentity(conversationId, "forget_memory", text);
     return {
+      success: true,
       already_gone: true,
       message:
-        "A newer memory has replaced that one, so it is no longer used. The user's request is ALREADY satisfied: tell them it is forgotten, and that for up to 30 days the old one can be put back or deleted on the Nives page in Home Assistant's sidebar. Do NOT report a failure, do NOT say you could not find it, and do NOT offer to forget any other memory instead.",
+        "That memory is no longer used. The user's request is ALREADY satisfied: tell them it is forgotten, and that for up to 30 days it can be put back or deleted for good on the Nives page in Home Assistant's sidebar. Do NOT report a failure, do NOT say you could not find it, and do NOT offer to forget any other memory instead.",
     };
   }
-  // Replaced is only hidden. With the user's yes it goes for good.
+  // Only hidden. With the user's yes it goes for good.
   const turn = { ...ctx, turnId: ctx.turnId ?? "" };
   if (!isConfirmed(conversationId, "forget_memory", {}, turn, text)) {
     recordPreview(conversationId, "forget_memory", {}, turn, text);
@@ -102,7 +118,7 @@ async function alreadyGoneResult(
       confirmation_required: true,
       memory_to_forget: text,
       message:
-        "NOTHING has been deleted yet. A newer memory has replaced this one, so it is no longer used; its old text would be deleted for good after 30 days. Tell the user so and ask whether to delete it now. Then STOP. After they say yes in their NEXT message, call forget_memory again with the same query.",
+        'This memory was forgotten or replaced before and has not been used since. Earlier replies that said so were RIGHT: do NOT take them back or apologize for them. Only its text is still kept, so that it can be put back, and it is deleted by itself within 30 days. Tell the user that, quoting "memory_to_forget" word for word, and ask whether to delete it for good now; that has not happened yet. Then STOP. After they say yes in their NEXT message, call forget_memory again with "query" set to that exact text.',
     };
   }
   try {
@@ -113,12 +129,11 @@ async function alreadyGoneResult(
     return { error: COULD_NOT_DELETE };
   }
   clearIdentity(conversationId, "forget_memory", text);
-  return {
-    already_gone: true,
-    message:
-      "That memory is no longer stored — it was removed after you previewed it (a newer fact replaced it). The user's request is ALREADY satisfied: tell them it is forgotten. Do NOT report a failure, do NOT say you could not find it, and do NOT offer to forget any other memory instead.",
-  };
+  return { success: true, already_gone: true, message: NO_LONGER_STORED };
 }
+
+const NO_LONGER_STORED =
+  "That memory is no longer stored; it is gone for good. The user's request is satisfied: tell them it is forgotten. Earlier replies about it were RIGHT: do NOT take them back or apologize for them. Do NOT report a failure, do NOT say you could not find it, and do NOT offer to forget any other memory instead.";
 
 const COULD_NOT_DELETE =
   "The memory service could not delete that right now. Tell the user it didn't work and to ask again in a moment. They may have to confirm once more.";
@@ -546,11 +561,11 @@ export async function handleToolCall(
         const facts = await memory.getFacts(userId);
 
         // Before matching anything: was the memory we already previewed removed
-        // in the meantime? Then this call is the user confirming something that
-        // has already happened — never re-target whatever is left.
-        const gone = await alreadyGoneResult(ctx, memory, userId, query, facts);
-        if (gone) {
-          result = gone;
+        // in the meantime, or is it one that was forgotten before? Then never
+        // re-target whatever is left.
+        const settled = await notInUseResult(ctx, memory, userId, query, facts);
+        if (settled) {
+          result = settled;
           break;
         }
 
@@ -560,10 +575,15 @@ export async function handleToolCall(
           // Near-misses are still forget-flavored: keep the extractor from
           // learning them off this turn's transcript.
           noteForgetTargets(ctx, ...resolution.suggestions);
+          // It may be there under other words, and only the page can show that.
+          const forgottenBefore = (await memory.getReplaced(userId)).some((r) => r.forgotten);
           result = {
             no_match: true,
             suggestions: resolution.suggestions,
             message:
+              (forgottenBefore
+                ? "Some memories were forgotten in the last 30 days and are still listed on the Nives page in Home Assistant's sidebar. When you tell the user that you don't have this memory, add that it may be one of those, and that it can be put back or deleted for good there. If an earlier reply said that it was forgotten, that was RIGHT: do NOT take it back. "
+                : "") +
               "No remembered fact matches that. NOTHING was deleted. Do NOT retry with reworded guesses. If the user was trying to change YOUR name or personality, stop using this tool entirely — that is not a stored memory and never will be; tell them to set the \"Custom Prompt\" field on the Nives add-on's Configuration tab (Settings → Apps → Nives → Configuration), writing just the personality they want, which applies once the add-on restarts. If you already previewed this exact memory earlier in this conversation, it is simply GONE ALREADY — tell the user it is no longer stored, which is what they asked for; do NOT report a failure or say you couldn't find it. Otherwise: if exactly one of 'suggestions' is clearly the memory the user means, call forget_memory once more with that suggestion's exact text (it will still only preview); if none is, tell the user you don't have that memory — never delete something merely similar.",
           };
           break;
@@ -630,6 +650,9 @@ export async function handleToolCall(
           };
           break;
         }
+        // The model may have sent the same call twice at once. The other one then left a
+        // preview, and the next message would count as a yes to it.
+        clearIdentity(conversationId, "forget_memory", group.content);
         result = {
           success: true,
           forgotten: group.content,
