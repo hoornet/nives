@@ -3,8 +3,9 @@
  *
  * Facts belong to an owner, one per user id the integration sends. A fact that
  * was replaced is hidden and kept for a while, so a wrong correction can be put
- * right; a fact the user asked to forget is deleted at once, with its earlier
- * versions.
+ * right. A fact the user asked to forget is deleted at once, with its earlier
+ * versions (`deleteFact`), or hidden for as long as a replaced one when it should
+ * be possible to put it back (`hideFact`).
  */
 
 import { randomUUID } from "node:crypto";
@@ -16,7 +17,7 @@ import { selectFacts } from "./fact-selection.js";
 import type { FactSource, IMemoryStore } from "./interface.js";
 import type { ExtractedFact, Fact, FactCategory } from "./types.js";
 
-/** How long a replaced fact stays in the file, hidden. */
+/** How long a replaced or hidden fact stays in the file. */
 export const REPLACED_FACT_DAYS = 30;
 
 /** How long to remember what left; longer than any turn and its learning take. */
@@ -72,12 +73,14 @@ export interface ImportRecord {
   startedFresh?: true;
 }
 
-/** A fact another one replaced, kept hidden for a while. */
+/** A fact another one replaced, or one that was forgotten, kept hidden for a while. */
 export interface ReplacedFact {
   id: string;
   content: string;
   category: FactCategory;
   replacedAt: Date;
+  /** Someone asked to forget it; nothing took its place. */
+  forgotten: boolean;
   /** What replaced it, while that is still there. */
   replacedBy?: string;
   /** The id of that fact. */
@@ -153,6 +156,12 @@ export class SqliteMemoryStore implements IMemoryStore {
         this.db.exec(SCHEMA);
         this.db.pragma(`user_version = ${SCHEMA_VERSION}`);
       })();
+    }
+    // Added in 2.15. An older version reads the file as before and takes such a
+    // fact for a replaced one, so the schema version, which it refuses, stays.
+    const columns = this.db.pragma("table_info(facts)") as { name: string }[];
+    if (!columns.some((column) => column.name === "forgotten")) {
+      this.db.exec("ALTER TABLE facts ADD COLUMN forgotten INTEGER NOT NULL DEFAULT 0");
     }
   }
 
@@ -235,6 +244,30 @@ export class SqliteMemoryStore implements IMemoryStore {
     })();
   }
 
+  async hideFact(userId: string, factId: string): Promise<boolean> {
+    this.refuseWhilePending();
+    const gone = this.db.transaction(() => {
+      if (!this.liveFact(userId, factId)) return [];
+      this.db
+        .prepare("UPDATE facts SET replaced_by = NULL, replaced_at = ?, forgotten = 1 WHERE id = ?")
+        .run(new Date().toISOString(), factId);
+      // Its earlier versions stay as they are, but may not be learned back either.
+      return this.db
+        .prepare(
+          `WITH RECURSIVE gone(id) AS (
+             SELECT ?
+             UNION
+             SELECT f.id FROM facts f JOIN gone ON f.replaced_by = gone.id
+           )
+           SELECT f.content FROM facts f JOIN gone ON gone.id = f.id`
+        )
+        .pluck()
+        .all(factId) as string[];
+    })();
+    for (const content of gone) this.noteDeparture({ userId, content });
+    return gone.length > 0;
+  }
+
   async deleteReplaced(userId: string, content: string): Promise<void> {
     this.refuseWhilePending();
     this.db.transaction(() => {
@@ -254,12 +287,12 @@ export class SqliteMemoryStore implements IMemoryStore {
     return count;
   }
 
-  /** The replaced facts still kept, the most recently replaced first. */
+  /** The replaced and forgotten facts still kept, the most recent first. */
   async getReplaced(userId: string): Promise<ReplacedFact[]> {
     this.refuseWhilePending();
     const rows = this.db
       .prepare(
-        `SELECT f.id, f.content, f.category, f.replaced_by, f.replaced_at
+        `SELECT f.id, f.content, f.category, f.replaced_by, f.replaced_at, f.forgotten
          FROM facts f JOIN owners o ON o.id = f.owner
          WHERE o.user_id = ? ORDER BY f.replaced_at DESC, f.rowid DESC`
       )
@@ -269,6 +302,7 @@ export class SqliteMemoryStore implements IMemoryStore {
       category: FactCategory;
       replaced_by: string | null;
       replaced_at: string | null;
+      forgotten: number;
     }[];
     const byId = new Map(rows.map((row) => [row.id, row]));
     // Corrected more than once: name the fact in use now, at the end of the chain.
@@ -295,6 +329,7 @@ export class SqliteMemoryStore implements IMemoryStore {
           content: row.content,
           category: row.category,
           replacedAt: new Date(row.replaced_at!),
+          forgotten: row.forgotten === 1,
           ...(replacedBy === undefined ? {} : { replacedBy: replacedBy.content, replacedById: replacedBy.id }),
         };
       });
@@ -333,8 +368,8 @@ export class SqliteMemoryStore implements IMemoryStore {
   }
 
   /**
-   * Put a replaced fact back, hiding what stands in its place now. False if it
-   * isn't kept any more, or the same fact is already back.
+   * Put a replaced or forgotten fact back, hiding what stands in its place now.
+   * False if it isn't kept any more, or the same fact is already back.
    */
   async restoreFact(userId: string, factId: string): Promise<boolean> {
     this.refuseWhilePending();
@@ -353,34 +388,37 @@ export class SqliteMemoryStore implements IMemoryStore {
         .prepare("SELECT 1 FROM facts WHERE owner = ? AND key = ? AND replaced_at IS NULL")
         .get(fact.owner, fact.key);
       if (same) return null;
-      // Corrected more than once: the last one in the chain is the one shown now.
+      // Corrected more than once: the last one in the chain is the one shown now,
+      // unless it was forgotten since.
       const step = this.db.prepare(
         "SELECT id, content, replaced_by, replaced_at FROM facts WHERE id = ? AND owner = ?"
       );
       const seen = new Set<string>();
       let next = fact.replaced_by;
-      let current: { id: string; content: string } | undefined;
+      let last: { id: string; content: string; replaced_by: string | null; replaced_at: string | null } | undefined;
       while (next !== null && !seen.has(next)) {
         seen.add(next);
-        const row = step.get(next, fact.owner) as
-          | { id: string; content: string; replaced_by: string | null; replaced_at: string | null }
-          | undefined;
+        const row = step.get(next, fact.owner) as typeof last;
         if (!row) break;
-        if (row.replaced_at === null) {
-          current = row;
-          break;
-        }
+        last = row;
+        if (row.replaced_at === null) break;
         next = row.replaced_by;
       }
-      if (current) {
+      if (last) {
+        // Also when it is hidden already: putting that one back later has to hide
+        // this one again, or both versions would be in use.
         this.db
-          .prepare("UPDATE facts SET replaced_by = ?, replaced_at = ? WHERE id = ?")
-          .run(factId, now, current.id);
+          .prepare(
+            "UPDATE facts SET replaced_by = ?, replaced_at = coalesce(replaced_at, ?), forgotten = 0 WHERE id = ?"
+          )
+          .run(factId, now, last.id);
       }
       this.db
-        .prepare("UPDATE facts SET replaced_by = NULL, replaced_at = NULL, confirmed_at = ? WHERE id = ?")
+        .prepare(
+          "UPDATE facts SET replaced_by = NULL, replaced_at = NULL, forgotten = 0, confirmed_at = ? WHERE id = ?"
+        )
         .run(now, factId);
-      return { gone: current?.content };
+      return { gone: last?.replaced_at === null ? last.content : undefined };
     })();
     if (!result) return false;
     if (result.gone !== undefined) this.noteDeparture({ userId, content: result.gone });
@@ -388,8 +426,8 @@ export class SqliteMemoryStore implements IMemoryStore {
   }
 
   /**
-   * Delete one replaced fact now, and nothing else: what it had replaced is
-   * passed on to what replaced it. False if it isn't kept any more.
+   * Delete one replaced or forgotten fact now, and nothing else: what it had
+   * replaced is passed on to what replaced it. False if it isn't kept any more.
    */
   async deleteReplacedFact(userId: string, factId: string): Promise<boolean> {
     this.refuseWhilePending();

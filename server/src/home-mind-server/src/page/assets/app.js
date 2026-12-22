@@ -17,6 +17,10 @@ const TEXT = {
     forgetSure: "Forget this for good, with its earlier versions?",
     yesForget: "Yes, forget",
     no: "No",
+    forgotten: "Forgotten in the last 30 days",
+    forgottenWhy:
+      "Someone who wasn't signed in to Home Assistant asked Nives to forget these, for example by voice. Nives no longer uses them.",
+    forgottenAt: (when) => `Forgotten on ${when}`,
     replaced: (n) => `Replaced in the last 30 days (${n})`,
     replacedBy: (text) => `Now: ${text}`,
     replacedNothing: "No longer in use",
@@ -63,6 +67,10 @@ const TEXT = {
     forgetSure: "To pozabim za vedno, skupaj s prejšnjimi različicami?",
     yesForget: "Da, pozabi",
     no: "Ne",
+    forgotten: "Pozabljeno v zadnjih 30 dneh",
+    forgottenWhy:
+      "Nekdo, ki ni bil prijavljen v Home Assistant, je prosil Nives, naj to pozabi, na primer z glasom. Nives tega ne uporablja več.",
+    forgottenAt: (when) => `Pozabljeno: ${when}`,
     replaced: (n) => `Zamenjano v zadnjih 30 dneh (${n})`,
     replacedBy: (text) => `Zdaj: ${text}`,
     replacedNothing: "Ni več v rabi",
@@ -98,6 +106,8 @@ const TEXT = {
 
 const lang = (navigator.languages || [navigator.language || "en"]).some((l) => /^sl\b/i.test(l)) ? "sl" : "en";
 const t = TEXT[lang];
+// Dates the way this browser's region writes them, "en-GB" for one.
+const region = (navigator.languages || [navigator.language || "en"]).find((l) => l.toLowerCase().startsWith(lang)) || lang;
 const CATEGORY_ORDER = ["identity", "preference", "device", "pattern", "baseline", "correction"];
 const MAX_LENGTH = 500;
 // Which "Replaced" lists are open, so they stay open while the page redraws.
@@ -237,10 +247,13 @@ function factRow(which, fact) {
   return row;
 }
 
-function replacedRow(which, fact) {
+const when = (iso) =>
+  new Date(iso).toLocaleString(region, { day: "numeric", month: "long", hour: "numeric", minute: "2-digit" });
+
+/** A replaced or forgotten fact, with a line that says what became of it. */
+function goneRow(which, fact, note) {
   const base = `api/memories/${which}/replaced/${encodeURIComponent(fact.id)}`;
   const hidden = fact.content === null;
-  const now = fact.replacedBy === null ? t.replacedNothing : t.replacedBy(fact.replacedBy.content ?? t.hiddenShort);
   const buttons = [];
   if (!hidden) {
     buttons.push(
@@ -253,10 +266,13 @@ function replacedRow(which, fact) {
   }
   buttons.push(el("button", { type: "button", class: "danger", text: t.deleteNow, onclick: () => act("DELETE", base) }));
   return el("li", {}, [
-    el("span", { class: hidden ? "text muted" : "text" }, [hidden ? t.hidden : fact.content, el("small", { text: now })]),
+    el("span", { class: hidden ? "text muted" : "text" }, [hidden ? t.hidden : fact.content, el("small", { text: note })]),
     ...(readOnly ? [] : [el("span", { class: "buttons" }, buttons)]),
   ]);
 }
+
+const became = ({ replacedBy }) =>
+  replacedBy === null ? t.replacedNothing : t.replacedBy(replacedBy.content ?? t.hiddenShort);
 
 function memorySection(memory) {
   const section = el("section", { class: "card" }, [el("h2", { text: t[memory.which] })]);
@@ -269,10 +285,17 @@ function memorySection(memory) {
       el("ul", {}, facts.map((f) => factRow(memory.which, f)))
     );
   }
+  if (memory.forgotten.length > 0) {
+    section.append(
+      el("h3", { text: t.forgotten }),
+      el("p", { class: "muted", text: t.forgottenWhy }),
+      el("ul", {}, memory.forgotten.map((f) => goneRow(memory.which, f, t.forgottenAt(when(f.at)))))
+    );
+  }
   if (memory.replaced.length > 0) {
     const details = el("details", openReplaced.has(memory.which) ? { open: "" } : {}, [
       el("summary", { text: t.replaced(memory.replaced.length) }),
-      el("ul", {}, memory.replaced.map((f) => replacedRow(memory.which, f))),
+      el("ul", {}, memory.replaced.map((f) => goneRow(memory.which, f, became(f)))),
     ]);
     details.addEventListener("toggle", () => {
       if (details.open) openReplaced.add(memory.which);

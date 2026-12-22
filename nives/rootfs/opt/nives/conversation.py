@@ -120,6 +120,20 @@ class NivesConversationAgent(ConversationEntity):
             return str(user_input.context.user_id)
         return data.user_id
 
+    @staticmethod
+    def _signed_in(user_input: ConversationInput) -> bool:
+        """Whether someone signed in to Home Assistant wrote this.
+
+        What they ask Nives to forget is deleted. What anyone else asks it to
+        forget can be put back on the Nives page for a while, because nobody
+        knows who that was. A satellite never counts: nobody signs in there, and
+        a user on its request is at best a guess at whose voice it was.
+        (getattr: satellite_id does not exist on older Cores.)
+        """
+        if getattr(user_input, "satellite_id", None) is not None:
+            return False
+        return bool(user_input.context and user_input.context.user_id)
+
     async def async_process(self, user_input: ConversationInput) -> ConversationResult:
         """Answer, streaming into the chat log where the Core supports it."""
         if not STREAMING_SUPPORTED:
@@ -162,6 +176,7 @@ class NivesConversationAgent(ConversationEntity):
                     conversation_id=conversation_id,
                     language=user_input.language,
                     is_voice=is_voice,
+                    signed_in=self._signed_in(user_input),
                 ),
             ):
                 pass
@@ -197,6 +212,7 @@ class NivesConversationAgent(ConversationEntity):
         conversation_id: str,
         language: str | None,
         is_voice: bool,
+        signed_in: bool,
     ):
         """Yield chat-log deltas from the server's event stream.
 
@@ -207,7 +223,7 @@ class NivesConversationAgent(ConversationEntity):
         builder = DeltaBuilder()
         try:
             async for event, payload in self._stream_events(
-                api_url, api_token, message, user_id, conversation_id, language, is_voice
+                api_url, api_token, message, user_id, conversation_id, language, is_voice, signed_in
             ):
                 for delta in builder.handle(event, payload):
                     yield delta
@@ -224,6 +240,7 @@ class NivesConversationAgent(ConversationEntity):
                 conversation_id=conversation_id,
                 language=language,
                 is_voice=is_voice,
+                signed_in=signed_in,
             )
             yield {"role": "assistant"}
             yield {"content": text}
@@ -244,6 +261,7 @@ class NivesConversationAgent(ConversationEntity):
         conversation_id: str,
         language: str | None,
         is_voice: bool,
+        signed_in: bool,
     ):
         """POST to the streaming endpoint and yield (event, data) pairs."""
         url = f"{api_url}{API_CHAT_STREAM_ENDPOINT}"
@@ -251,6 +269,7 @@ class NivesConversationAgent(ConversationEntity):
             "message": message,
             "userId": user_id,
             "isVoice": is_voice,
+            "signedIn": signed_in,
             "conversationId": conversation_id,
         }
         if language:
@@ -386,6 +405,7 @@ class NivesConversationAgent(ConversationEntity):
                 conversation_id=conversation_id,
                 language=user_input.language,
                 is_voice=is_voice,
+                signed_in=self._signed_in(user_input),
             )
         except UsageLimitError:
             _LOGGER.warning("Nives usage limit reached")
@@ -478,6 +498,7 @@ class NivesConversationAgent(ConversationEntity):
         conversation_id: str | None,
         language: str | None = None,
         is_voice: bool = False,
+        signed_in: bool = False,
     ) -> str:
         """Call the Nives API."""
         url = f"{api_url}{API_CHAT_ENDPOINT}"
@@ -486,6 +507,7 @@ class NivesConversationAgent(ConversationEntity):
             "message": message,
             "userId": user_id,
             "isVoice": is_voice,
+            "signedIn": signed_in,
         }
         # Only send the key when there is a conversation in flight. A service
         # call without a conversation_id would otherwise put an explicit null

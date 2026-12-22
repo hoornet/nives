@@ -25,6 +25,12 @@ export interface IMemoryStore {
    * such fact; a delete that failed throws.
    */
   deleteFact(userId: string, factId: string): Promise<boolean>;
+  /**
+   * Forget a fact so that it can be put back from the memory page for a while:
+   * it is hidden like a replaced one, and deleted with those. False means there
+   * is no such fact.
+   */
+  hideFact(userId: string, factId: string): Promise<boolean>;
   /** Delete hidden, replaced facts with this content. */
   deleteReplaced(userId: string, content: string): Promise<void>;
   /** Delete everything; returns how many facts there were. */

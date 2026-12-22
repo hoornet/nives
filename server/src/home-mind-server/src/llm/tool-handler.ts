@@ -24,7 +24,7 @@ import {
   MATCH_THRESHOLD,
 } from "../memory/fact-resolution.js";
 import type { Fact } from "../memory/types.js";
-import { describeToolFailure, describeToolInput } from "./log-input.js";
+import { describeToolFailure, describeToolInput, givesSecret } from "./log-input.js";
 
 /**
  * Per-request context for tools that need conversation continuity (e.g. the
@@ -41,6 +41,11 @@ export interface ToolContext extends Partial<Turn> {
   userId?: string;
   /** The memory store — required for memory tools. */
   memory?: IMemoryStore;
+  /**
+   * Hide a forgotten memory instead of deleting it, so that it can be put back on
+   * the memory page: nobody signed in asked for it, and there is such a page.
+   */
+  keepForgotten?: boolean;
   /**
    * Memory contents this turn's forget_memory calls touched — previewed,
    * deleted, or offered as candidates. Post-turn extraction filters these out,
@@ -81,6 +86,14 @@ async function alreadyGoneResult(
     replaced.find((old) => contentSimilarity(query, factKey(old)) >= MATCH_THRESHOLD);
   if (text === undefined) return null;
   noteForgetTargets(ctx, text);
+  if (keeps(ctx, text)) {
+    clearIdentity(conversationId, "forget_memory", text);
+    return {
+      already_gone: true,
+      message:
+        "A newer memory has replaced that one, so it is no longer used. The user's request is ALREADY satisfied: tell them it is forgotten, and that for up to 30 days the old one can be put back or deleted on the Nives page in Home Assistant's sidebar. Do NOT report a failure, do NOT say you could not find it, and do NOT offer to forget any other memory instead.",
+    };
+  }
   // Replaced is only hidden. With the user's yes it goes for good.
   const turn = { ...ctx, turnId: ctx.turnId ?? "" };
   if (!isConfirmed(conversationId, "forget_memory", {}, turn, text)) {
@@ -109,6 +122,9 @@ async function alreadyGoneResult(
 
 const COULD_NOT_DELETE =
   "The memory service could not delete that right now. Tell the user it didn't work and to ask again in a moment. They may have to confirm once more.";
+
+/** Whether to hide this memory rather than delete it. A code can't be put back, so it isn't kept. */
+const keeps = (ctx: ToolContext, content: string) => ctx.keepForgotten === true && !givesSecret(content);
 
 /** A yes counts only for the person whose memory the preview was about. */
 const gateOf = (conversationId: string, userId: string) => `${conversationId}\u0000${userId}`;
@@ -600,9 +616,10 @@ export async function handleToolCall(
           break;
         }
 
+        const keep = keeps(ctx, group.content);
         try {
           // False means it is gone already, which is what the user wants.
-          for (const id of group.ids) await memory.deleteFact(userId, id);
+          for (const id of group.ids) await (keep ? memory.hideFact(userId, id) : memory.deleteFact(userId, id));
         } catch (err) {
           console.error("[memory] Could not delete a fact:", err);
           // Re-arm the slot so a "try again" commits immediately instead of
@@ -616,9 +633,14 @@ export async function handleToolCall(
         result = {
           success: true,
           forgotten: group.content,
-          summary: `Forgotten: "${group.content}". This memory is gone for good.`,
+          summary: keep
+            ? `Forgotten: "${group.content}". It is no longer used, and is deleted after 30 days.`
+            : `Forgotten: "${group.content}". This memory is gone for good.`,
           message:
-            "Confirm to the user that the memory is forgotten. ALWAYS answer in the language the user has been speaking — the stored memory's language is data, never a reason to switch.",
+            (keep
+              ? "Confirm to the user that the memory is forgotten, and add in one short sentence that it can be put back for 30 days on the Nives page in Home Assistant's sidebar. NEVER say that it is already deleted or gone for good. "
+              : "Confirm to the user that the memory is forgotten. ") +
+            "ALWAYS answer in the language the user has been speaking — the stored memory's language is data, never a reason to switch.",
         };
         break;
       }

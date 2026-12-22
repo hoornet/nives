@@ -1438,6 +1438,46 @@ describe("handleToolCall forget_memory", () => {
     expect(result.success).toBe(true);
   });
 
+  describe("when it should be possible to put the memory back", () => {
+    const forget = (turnId: string, query = CANARY) =>
+      handleToolCall(ha, "forget_memory", { query }, { ...ctx(turnId), keepForgotten: true });
+
+    beforeEach(() => {
+      memory.hideFact = vi.fn().mockResolvedValue(true);
+    });
+
+    it("hides it after the yes, and says where it can be put back", async () => {
+      expect(await forget("t1")).toMatchObject({ confirmation_required: true });
+      expect(memory.hideFact).not.toHaveBeenCalled();
+      const result = (await forget("t2")) as { success?: boolean; summary: string; message: string };
+      expect(result.success).toBe(true);
+      expect(memory.hideFact).toHaveBeenCalledWith("user-1", "f-1");
+      expect(memory.deleteFact).not.toHaveBeenCalled();
+      expect(result.summary).toContain("30 days");
+      expect(result.summary + result.message).toMatch(/Nives page/);
+      expect(result.summary).not.toMatch(/for good\.$|gone/);
+    });
+
+    it("deletes a code at once all the same", async () => {
+      const code = "The alarm code is 4711";
+      memory.getFacts = vi.fn().mockResolvedValue([fact("f-code", code)]);
+      await forget("t1", code);
+      const result = (await forget("t2", code)) as { success?: boolean; summary: string };
+      expect(result.success).toBe(true);
+      expect(memory.deleteFact).toHaveBeenCalledWith("user-1", "f-code");
+      expect(memory.hideFact).not.toHaveBeenCalled();
+      expect(result.summary).toContain("gone for good");
+    });
+
+    it("says so when it didn't work, and takes the next request as confirmed", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      vi.mocked(memory.hideFact).mockRejectedValueOnce(new Error("disk full"));
+      await forget("t1");
+      expect(await forget("t2")).toHaveProperty("error");
+      expect(await forget("t3")).toMatchObject({ success: true });
+    });
+  });
+
   it("never logs what is to be forgotten", async () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     await handleToolCall(ha, "forget_memory", { query: CANARY }, ctx("t1"));
@@ -1721,6 +1761,25 @@ describe("handleToolCall forget_memory — previewed memory vanishes before conf
     expect(asked).toMatchObject({ confirmation_required: true, memory_to_forget: "User's name is Jure" });
     expect(await forget("t3", "yes")).toMatchObject({ already_gone: true });
     expect(memory.deleteReplaced).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves what was replaced where it can be put back, when that is wanted", async () => {
+    const forget = (turnId: string, query: string) =>
+      handleToolCall(ha, "forget_memory", { query }, { ...ctx(turnId), keepForgotten: true });
+    await forget("t1", "User's name is Jure");
+    memory.getFacts = vi.fn().mockResolvedValue([fact("f-new", "User's name is HAL 9000")]);
+    const result = (await forget("t2", "User's name is Jure")) as { message: string };
+    expect(result).toMatchObject({ already_gone: true });
+    expect(result.message).toMatch(/Nives page/);
+    expect(memory.deleteReplaced).not.toHaveBeenCalled();
+    expect(memory.deleteFact).not.toHaveBeenCalled();
+
+    // A code can't be put back, so there is nothing to keep it for.
+    memory.getFacts = vi.fn().mockResolvedValue([fact("f-code", "The alarm code is 4711")]);
+    await forget("t3", "The alarm code is 4711");
+    memory.getFacts = vi.fn().mockResolvedValue([fact("f-alarm", "The alarm is the Ajax one")]);
+    await forget("t4", "The alarm code is 4711");
+    expect(memory.deleteReplaced).toHaveBeenCalledWith("user-1", "The alarm code is 4711");
   });
 
   it("does not let the turn teach back what it asks about", async () => {

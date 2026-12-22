@@ -233,6 +233,28 @@ describe("LLMClient (Anthropic engine)", () => {
     expect(result.error).toBeUndefined();
   });
 
+  it("keeps what is forgotten for the page, unless someone signed in asks", async () => {
+    const kept = async (pagePort: number | undefined, signedIn?: boolean) => {
+      config.pagePort = pagePort;
+      vi.mocked(handleToolCall).mockClear();
+      mockStream
+        .mockReturnValueOnce(
+          finalMessage({
+            content: [{ type: "tool_use", id: "toolu_1", name: "forget_memory", input: { query: "x" } }],
+            stop_reason: "tool_use",
+          })
+        )
+        .mockReturnValueOnce(finalMessage({ content: [{ type: "text", text: "Done" }] }));
+      await engine.chat({ message: "yes", userId: "u", signedIn });
+      return vi.mocked(handleToolCall).mock.calls[0]![3]!.keepForgotten;
+    };
+    expect(await kept(8099)).toBe(true);
+    expect(await kept(8099, false)).toBe(true);
+    expect(await kept(8099, true)).toBe(false);
+    // Without the page nobody could put it back.
+    expect(await kept(undefined)).toBe(false);
+  });
+
   describe("at the tool-call cap", () => {
     const toolTurn = () =>
       finalMessage({

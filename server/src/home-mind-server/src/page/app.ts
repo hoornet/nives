@@ -149,7 +149,7 @@ export function createPageApp({ memory, trusted, startFresh, anyAddress = false 
       const owner = ownerOf(req, which);
       if (owner === null) continue;
       const facts = await memory.getFacts(owner);
-      const replaced = await memory.getReplaced(owner);
+      const replaced = await memory.getReplaced(owner); // the forgotten ones included
       if (which === "mine" && facts.length === 0 && replaced.length === 0) continue;
       memories.push({
         which,
@@ -162,7 +162,16 @@ export function createPageApp({ memory, trusted, startFresh, anyAddress = false 
             previous: before === undefined ? null : { id: before.id, content: visible(before.content) },
           };
         }),
-        replaced: replaced.map((r) => ({
+        // Hidden because someone who wasn't signed in asked to forget it.
+        forgotten: replaced
+          .filter((r) => r.forgotten)
+          .map((r) => ({
+            id: r.id,
+            content: visible(r.content),
+            category: r.category,
+            at: r.replacedAt.toISOString(),
+          })),
+        replaced: replaced.filter((r) => !r.forgotten).map((r) => ({
           id: r.id,
           content: visible(r.content),
           category: r.category,

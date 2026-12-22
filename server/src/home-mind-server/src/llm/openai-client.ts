@@ -102,14 +102,22 @@ export class OpenAIChatEngine implements IChatEngine {
     const arrived = performance.now();
     const events = toStreamEvents(streamArg);
     const onChunk = events.onChunk;
-    const { message, userId, conversationId, isVoice = false, customPrompt, language } = request;
+    const { message, userId, conversationId, isVoice = false, signedIn = false, customPrompt, language } = request;
     const toolsUsed: string[] = [];
     let announced = false;
     const turnId = randomUUID(); // nonce for this turn — powers the automation confirmation gate
     // ONE shared context for the whole turn — forget_memory writes
     // suppressExtraction back onto it, so per-call literals would drop the flag.
     const memoryMark = this.memory.mark();
-    const toolCtx: ToolContext = { conversationId, turnId, message, arrived, userId, memory: this.memory };
+    const toolCtx: ToolContext = {
+      conversationId,
+      turnId,
+      message,
+      arrived,
+      userId,
+      memory: this.memory,
+      keepForgotten: !signedIn && this.config.pagePort !== undefined,
+    };
 
     // 1. Load user's memory
     const facts = await this.memory.getFactsWithinTokenLimit(
