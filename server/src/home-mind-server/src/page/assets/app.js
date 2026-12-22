@@ -107,8 +107,9 @@ let readOnly = false;
 // A change is being saved. Saving can take a few seconds on slow disks, and a
 // second click meanwhile would send the change twice.
 let busy = false;
-// Buttons that appear where the pointer already is ignore clicks this long, so
-// the second click of a double-click doesn't answer a question just asked.
+// Every button ignores clicks for this long after it was made. The page redraws
+// after a change, and the second click of a double-click would otherwise land on
+// whatever is in that place by then.
 const SETTLE_MS = 400;
 
 const $ = (id) => document.getElementById(id);
@@ -117,7 +118,7 @@ function el(tag, props = {}, children = []) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(props)) {
     if (key === "text") node.textContent = value;
-    else if (key === "onclick") node.addEventListener("click", value);
+    else if (key === "onclick") node.addEventListener("click", settled(value));
     else node.setAttribute(key, value);
   }
   for (const child of children) node.append(child);
@@ -142,7 +143,7 @@ async function call(method, path, body) {
 async function act(method, path, body, refusedMessage) {
   if (busy) return;
   busy = true;
-  for (const button of $("content").querySelectorAll("button")) button.disabled = true;
+  usable(false);
   say(t.saving);
   try {
     const response = await call(method, path, body);
@@ -154,8 +155,14 @@ async function act(method, path, body, refusedMessage) {
   } catch {
     say(t.failed);
   }
-  busy = false;
+  // Until the page shows the change, another one could be made to what was there before.
   await load();
+  busy = false;
+}
+
+/** Turns everything that can make a change on or off. */
+function usable(on) {
+  for (const control of $("content").querySelectorAll("button, input")) control.disabled = !on;
 }
 
 /** A click handler that ignores clicks for a moment after it was made. */
@@ -221,8 +228,8 @@ function factRow(which, fact) {
     row.replaceChildren(
       el("span", { class: "text" }, [text, el("small", { text: t.forgetSure })]),
       el("span", { class: "buttons" }, [
-        el("button", { type: "button", class: "danger", text: t.yesForget, onclick: settled(() => act("DELETE", base)) }),
-        el("button", { type: "button", text: t.no, onclick: settled(show) }),
+        el("button", { type: "button", class: "danger", text: t.yesForget, onclick: () => act("DELETE", base) }),
+        el("button", { type: "button", text: t.no, onclick: show }),
       ])
     );
   };
@@ -292,8 +299,8 @@ function waitingSection(admin) {
     area.replaceChildren(
       el("p", { text: t.freshSure }),
       el("span", { class: "buttons" }, [
-        el("button", { type: "button", class: "danger", text: t.freshYes, onclick: settled(() => act("POST", "api/start-fresh")) }),
-        el("button", { type: "button", text: t.no, onclick: settled(offer) }),
+        el("button", { type: "button", class: "danger", text: t.freshYes, onclick: () => act("POST", "api/start-fresh") }),
+        el("button", { type: "button", text: t.no, onclick: offer }),
       ])
     );
   offer();
@@ -310,7 +317,7 @@ async function load() {
   } catch {
     say(t.failed);
     // Whatever is on the page can still be used.
-    for (const button of $("content").querySelectorAll("button")) button.disabled = false;
+    usable(true);
     return;
   }
   readOnly = Boolean(state.viewer.readOnly);
