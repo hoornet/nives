@@ -7,6 +7,8 @@
 - **Changed your mind about a correction?** A corrected memory shows what it said before, with a button to put that back. Memories replaced in the last 30 days are listed on the page too, where you can also put one back or delete it right away.
 - With Shared memory off, each person also sees the memories Nives keeps only for them, and nobody sees anyone else's. This needs Supervisor 2026.10.4 or newer; with an older one, the page shows the household's memories.
 - If your memories from an earlier version can't be moved, an administrator can start with an empty memory from the page.
+- **A link in a notification always shows where it goes.** Nives can still send you a web address, but only written out in full, not behind other words. Bold text and line breaks still work. Automations whose notifications have other links or pictures in the text keep working, but you change them in Home Assistant, not by asking Nives.
+- GPS coordinates stay hidden from Nives in more places, such as the address sensor of the Home Assistant phone app.
 - Home Assistant will ask for one restart, as with every update. Server 0.23.0.
 
 ## 2.13.4
