@@ -67,8 +67,8 @@ Three voices are available today, all Slovene:
 
 The premium voice is the one we would pick for a home that talks to Nives a lot:
 it reads like a person rather than a careful announcer. It costs about one US
-cent for two sentences. With 50 replies of that length a day, that comes to
-about $12 a month, against about $3 with a standard voice (prices as of December
+cent for two sentences. For 50 replies of 100 characters a day, that is up to
+$12 a month, against about $3 with a standard voice (prices as of December
 2026). A premium man's voice will follow when one passes the same listening
 test.
 

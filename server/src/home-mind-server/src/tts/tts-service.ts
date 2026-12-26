@@ -41,13 +41,14 @@ const SLOVENE_LEAD_IN = "Dober dan, tukaj Nives. Z veseljem vam povem, kaj se do
  *   correctly as written (verified by ear and by STT round trip, speech-eval 2026-10-11), and the
  *   letter names only make it worse, so it gets the written reply untouched.
  * - ElevenLabs guesses the language from the text and, on a short Slovene sentence, sometimes guesses a
- *   neighbour, which comes out as wrong word stress. Pinning the language fixes that; it travels as
+ *   neighbour, which comes out as wrong word stress. So it is told the language, in
  *   `provider.options.elevenlabs.language_code`, the nesting OpenRouter forwards (a top-level
- *   `language_code` is silently dropped). Only ElevenLabs takes the field. SLOVENE_LEAD_IN goes with it.
+ *   `language_code` is silently dropped). Only ElevenLabs takes the field. Its v4 models take
+ *   SLOVENE_LEAD_IN as well; v3 answers it with a 400.
  */
-export function voiceProfile(model: string): { spellForSpeech: boolean; forceLanguage: boolean } {
+export function voiceProfile(model: string): { spellForSpeech: boolean; forceLanguage: boolean; leadIn: boolean } {
   const elevenLabs = model.startsWith("elevenlabs/");
-  return { spellForSpeech: !elevenLabs, forceLanguage: elevenLabs };
+  return { spellForSpeech: !elevenLabs, forceLanguage: elevenLabs, leadIn: model.startsWith("elevenlabs/eleven-v4") };
 }
 
 export interface ITtsService {
@@ -86,7 +87,7 @@ export class OpenAITtsService implements ITtsService {
               options: {
                 elevenlabs: {
                   language_code: code,
-                  ...(code === "sl" ? { previous_text: SLOVENE_LEAD_IN } : {}),
+                  ...(profile.leadIn && code === "sl" ? { previous_text: SLOVENE_LEAD_IN } : {}),
                 },
               },
             },
@@ -94,9 +95,7 @@ export class OpenAITtsService implements ITtsService {
         : {};
     const response = await this.client.audio.speech.create({
       model: this.model,
-      // Cast because the SDK's type lists only OpenAI's own voices, while the
-      // voice name is whatever the configured endpoint accepts.
-      voice: this.voice as "alloy" | "echo" | "fable" | "onyx" | "nova" | "shimmer",
+      voice: this.voice,
       input: spoken,
       // Must be explicit. OpenAI defaults to MP3, but an OpenAI-compatible
       // endpoint need not: at least one defaults to raw PCM, which /api/tts

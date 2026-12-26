@@ -57,9 +57,9 @@ describe("OpenAITtsService", () => {
   });
 
   describe("with an ElevenLabs voice", () => {
-    function elevenLabs(language?: string) {
+    function elevenLabs(language?: string, model = "elevenlabs/eleven-v4") {
       const create = vi.fn(async (_body: Record<string, unknown>) => ({ arrayBuffer: async () => new ArrayBuffer(8) }));
-      const svc = new OpenAITtsService("k", "elevenlabs/eleven-v4", "OZ0L6eISlOejga3XjDFt", "https://example.invalid/v1", language);
+      const svc = new OpenAITtsService("k", model, "OZ0L6eISlOejga3XjDFt", "https://example.invalid/v1", language);
       (svc as unknown as { client: { audio: { speech: { create: typeof create } } } }).client = {
         audio: { speech: { create } },
       };
@@ -99,6 +99,12 @@ describe("OpenAITtsService", () => {
       const { svc, create } = elevenLabs("en-GB");
       await svc.synthesize("Good morning.");
       expect(create.mock.calls[0][0].provider).toEqual({ options: { elevenlabs: { language_code: "en" } } });
+    });
+
+    it("keeps it away from the models that refuse it", async () => {
+      const { svc, create } = elevenLabs("sl", "elevenlabs/eleven-v3");
+      await svc.synthesize("Dober dan.");
+      expect(create.mock.calls[0][0].provider).toEqual({ options: { elevenlabs: { language_code: "sl" } } });
     });
 
     it("sends no options when the language isn't known", async () => {
