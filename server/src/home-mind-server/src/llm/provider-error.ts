@@ -33,13 +33,14 @@ const BAD_KEY = "the API key contains a character that can't be sent, such as a 
 /**
  * Failures without an answer from the provider whose message quotes what it is
  * about: JSON.parse the text it could not read, fetch the header with the key.
- * The SDKs pass both on, sometimes wrapped in an error of their own.
+ * The SDKs pass both on, sometimes wrapped in an error of their own; Anthropic's
+ * says "the value of the `Authorization` header" instead, without the key.
  */
 function quotingFailure(error: unknown): string | undefined {
   if (!(error instanceof Error) || isProviderError(error)) return undefined;
   if (error instanceof SyntaxError || error.cause instanceof SyntaxError) return NOT_JSON;
   const fromRequest = error instanceof TypeError || isSdkError(error);
-  return fromRequest && /header value|ByteString/i.test(error.message) ? BAD_KEY : undefined;
+  return fromRequest && /header value|value of the \S+ header|ByteString/i.test(error.message) ? BAD_KEY : undefined;
 }
 
 const isSdkError = (error: unknown): error is Error =>

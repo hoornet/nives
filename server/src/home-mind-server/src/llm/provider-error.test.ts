@@ -124,13 +124,18 @@ describe("provider errors", () => {
 
     it("does not repeat a key that can't be sent", async () => {
       const apiKey = "sk-first\nWXYZ";
-      for (const request of [
-        () => new Anthropic({ apiKey, fetch: answer("") }).messages.create({ ...ask, max_tokens: 5 }),
-        () => new OpenAI({ apiKey, fetch: answer("") }).chat.completions.create(ask),
-      ]) {
+      // What each SDK says itself, so that a change of its wording is noticed here.
+      for (const [request, own] of [
+        [
+          () => new Anthropic({ apiKey, fetch: answer("") }).messages.create({ ...ask, max_tokens: 5 }),
+          "The value of the `Authorization` header contains",
+        ],
+        [() => new OpenAI({ apiKey, fetch: answer("") }).chat.completions.create(ask), "WXYZ"],
+      ] as const) {
         const error = await failure(request);
-        expect(String(error)).toContain("WXYZ");
-        expect(loggableError(error)).toContain("the API key contains a character that can't be sent");
+        expect(String(error)).toContain(own);
+        expect(loggableError(error)).toBe("the API key contains a character that can't be sent, such as a line break");
+        expect(publicErrorMessage(error)).toMatch(/^The request could not be sent: the API key .* Enter it again\.$/);
         expect(`${loggableError(error)} ${publicErrorMessage(error)}`).not.toContain("WXYZ");
       }
     });
