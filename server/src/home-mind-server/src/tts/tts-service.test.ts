@@ -56,26 +56,61 @@ describe("OpenAITtsService", () => {
     expect(create).toHaveBeenCalledWith(expect.objectContaining({ input: "156 units" }));
   });
 
-  it("gives an ElevenLabs voice the written reply untouched and pins the language", async () => {
-    // ElevenLabs reads "156 enot" and "PM2,5" correctly as written, and letter names make it worse;
-    // what it needs instead is the language pinned, nested the way OpenRouter forwards it.
-    const create = vi.fn(async () => ({ arrayBuffer: async () => new ArrayBuffer(8) }));
-    const svc = new OpenAITtsService("k", "elevenlabs/eleven-v4", "jessica", "https://example.invalid/v1", "sl");
-    (svc as unknown as { client: { audio: { speech: { create: typeof create } } } }).client = {
-      audio: { speech: { create } },
-    };
-    await svc.synthesize("VOC je 156 enot, PM2,5 pa 8,6 mikrograma.");
-    expect(create).toHaveBeenCalledWith(
-      expect.objectContaining({
+  describe("with an ElevenLabs voice", () => {
+    function elevenLabs(language?: string) {
+      const create = vi.fn(async (_body: Record<string, unknown>) => ({ arrayBuffer: async () => new ArrayBuffer(8) }));
+      const svc = new OpenAITtsService("k", "elevenlabs/eleven-v4", "OZ0L6eISlOejga3XjDFt", "https://example.invalid/v1", language);
+      (svc as unknown as { client: { audio: { speech: { create: typeof create } } } }).client = {
+        audio: { speech: { create } },
+      };
+      return { svc, create };
+    }
+
+    it("sends the written reply untouched, pins the language and gives a Slovene sentence to read on from", async () => {
+      // ElevenLabs reads "156 enot" and "PM2,5" correctly as written, and letter names make it worse;
+      // what it needs instead is nested the way OpenRouter forwards it. The voice is a raw ID.
+      const { svc, create } = elevenLabs("sl");
+      await svc.synthesize("VOC je 156 enot, PM2,5 pa 8,6 mikrograma.");
+      expect(create.mock.calls[0][0]).toEqual({
+        model: "elevenlabs/eleven-v4",
+        voice: "OZ0L6eISlOejga3XjDFt",
         input: "VOC je 156 enot, PM2,5 pa 8,6 mikrograma.",
-        provider: { options: { elevenlabs: { language_code: "sl" } } },
-      })
-    );
+        response_format: "mp3",
+        provider: {
+          options: {
+            elevenlabs: {
+              language_code: "sl",
+              previous_text: "Dober dan, tukaj Nives. Z veseljem vam povem, kaj se dogaja v vaši hiši.",
+            },
+          },
+        },
+      });
+    });
+
+    it("names the language without its region, which ElevenLabs refuses", async () => {
+      const { svc, create } = elevenLabs("sl");
+      await svc.synthesize("Dober dan.", "sl-SI");
+      expect(create.mock.calls[0][0]).toMatchObject({
+        provider: { options: { elevenlabs: { language_code: "sl", previous_text: expect.any(String) } } },
+      });
+    });
+
+    it("keeps the Slovene sentence away from other languages", async () => {
+      const { svc, create } = elevenLabs("en-GB");
+      await svc.synthesize("Good morning.");
+      expect(create.mock.calls[0][0].provider).toEqual({ options: { elevenlabs: { language_code: "en" } } });
+    });
+
+    it("sends no options when the language isn't known", async () => {
+      const { svc, create } = elevenLabs();
+      await svc.synthesize("Dober dan.");
+      expect(create.mock.calls[0][0]).not.toHaveProperty("provider");
+    });
   });
 
   it("sends no provider options to a voice that does not take them", async () => {
     const create = vi.fn(async () => ({ arrayBuffer: async () => new ArrayBuffer(8) }));
-    const svc = new OpenAITtsService("k", "microsoft/mai-voice-2", "sl-SI-PetraNeural", "https://example.invalid/v1", "sl");
+    const svc = new OpenAITtsService("k", "microsoft/mai-voice-2.1", "sl-SI-PetraNeural", "https://example.invalid/v1", "sl");
     (svc as unknown as { client: { audio: { speech: { create: typeof create } } } }).client = {
       audio: { speech: { create } },
     };

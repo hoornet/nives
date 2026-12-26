@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.15.1
+
+- **A new speaker for the premium Slovene voice.** ElevenLabs, the company behind it, retires the voice Nives has used so far after 31 December 2026. `slovene_female_premium` now speaks with another woman's voice from the same company, which we picked by ear from the ones ElevenLabs offers in its place. Your setting stays as it is. If you use this voice, please update before the end of the year, because after that an earlier version of Nives may stay silent.
+- Home Assistant keeps recordings of replies it has spoken, so a reply you have heard before can still come in the earlier voice. To start fresh, run Home Assistant's action `tts.clear_cache` once after the update.
+- The two standard Slovene voices stay as they are. They need Nives 2.10.0 or newer, because the older version of the Microsoft voices is retired on 31 December as well.
+- The settings and the documentation give the current price of the premium voice: three to four times that of the standard voices, or about one US cent for two sentences.
+- The libraries Nives uses to reach the model providers are updated.
+- Home Assistant will ask for one restart, as with every update. Server 0.24.1.
+
 ## 2.15.0
 
 - **A memory forgotten by voice can be put back.** When someone who isn't signed in to Home Assistant asks Nives to forget something, for example at a voice satellite, Nives takes it out of use, and the Nives page in the sidebar lists it for 30 days. You can put it back there or delete it right away. Nives tells you so when it confirms.
