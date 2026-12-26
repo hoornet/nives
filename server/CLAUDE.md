@@ -203,9 +203,9 @@ The forced final answer at the tool-loop cap sends `tool_choice: "none"`; a mode
 
 STT (optional): `STT_PROVIDER` (`openai` | `none`, default `none`), `STT_API_KEY` (overrides `OPENAI_API_KEY`), `STT_BASE_URL` (custom Whisper-compatible endpoint), `STT_MODEL` (default `whisper-1`, which OpenAI ends on 2027-02-26)
 
-TTS (optional): `TTS_PROVIDER` (`openai` | `none`, default `none`), `TTS_API_KEY` (overrides `OPENAI_API_KEY`), `TTS_BASE_URL` (custom OpenAI-compatible endpoint), `TTS_MODEL` (default `tts-1`, which OpenAI ends on 2027-01-06 with no successor for this endpoint), `TTS_VOICE` (default `alloy`), `TTS_LANGUAGE` (the language the voice speaks, such as `sl`)
+TTS (optional): `TTS_PROVIDER` (`openai` | `none`, default `none`), `TTS_API_KEY` (overrides `OPENAI_API_KEY`), `TTS_BASE_URL` (custom OpenAI-compatible endpoint), `TTS_MODEL` (default `tts-1`, which OpenAI ends on 2027-01-06 with no successor for this endpoint), `TTS_VOICE` (default `alloy`), `TTS_LANGUAGE` (the language the voice speaks, such as `sl`), `TTS_VOICE_GENDER` (`female` | `male`, for languages where a speaker's grammar depends on it)
 
-The add-on sets its own models and voices (`options-to-env.sh`), so those two defaults only matter for a server run by itself. To give such a server the add-on's premium voice, use an OpenRouter key with `TTS_BASE_URL=https://openrouter.ai/api/v1`, `TTS_MODEL=elevenlabs/eleven-v4`, `TTS_VOICE=OZ0L6eISlOejga3XjDFt` and `TTS_LANGUAGE=sl`. It replaces `jessica`, which ElevenLabs retires after 2026-12-31
+The add-on sets its own models and voices (`options-to-env.sh`), so those two defaults only matter for a server run by itself. To give such a server the add-on's premium voice, set `TTS_PROVIDER=openai`, `TTS_API_KEY` to an OpenRouter key, `TTS_BASE_URL=https://openrouter.ai/api/v1`, `TTS_MODEL=elevenlabs/eleven-v4`, `TTS_VOICE=OZ0L6eISlOejga3XjDFt`, `TTS_LANGUAGE=sl` and `TTS_VOICE_GENDER=female`. It replaces `jessica`, which ElevenLabs retires after 2026-12-31
 
 For the one-time move of memories from before 2.13: `SHODH_STORAGE` (Shodh's data folder, set by the add-on; the server starts Shodh on it itself) or `SHODH_URL` and `SHODH_API_KEY` (a Shodh that is already running, as with Docker Compose). Unset, there is nothing to move.
 

@@ -72,6 +72,9 @@ describe("provider errors", () => {
     );
     // The text is cut at 1000 characters: not through a key.
     expect(loggableError(openai(400, { message: `"${"and so on ".repeat(98)}" ${key}` }))).toBe("HTTP 400: (quoted text) (key) (request req_1)");
+    expect(loggableError(OpenAI.APIError.generate(401, { error: { message: "Bad key" } }, undefined, new Headers({ "x-request-id": key })))).toBe(
+      "HTTP 401: Bad key"
+    );
     expect(loggableError(openai(404, { message: "ollama has no model m" }))).toContain("ollama has no model m");
   });
 

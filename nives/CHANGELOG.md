@@ -6,7 +6,7 @@
 - Home Assistant keeps recordings of replies it has spoken, so a reply you have heard before can still come in the earlier voice. To start fresh, run Home Assistant's action `tts.clear_cache` once after the update.
 - The two standard Slovene voices stay as they are. They need Nives 2.10.0 or newer, because the older version of the Microsoft voices is retired on 31 December as well. If you update from a version before that, the voices also need your own OpenRouter key: enter it as **API Key** with **Provider** set to `openrouter`, or as **Voice Key**.
 - The settings and the documentation give the current price of the premium voice: three to four times that of the standard voices, or about one US cent for two sentences.
-- If a provider repeats your API key in an error message, the log shows (key) in its place, whatever form the key has.
+- If a provider repeats your API key in an error message, the log shows (key) in its place, also for a key that doesn't start with something typical such as `sk-`.
 - The libraries Nives uses to reach the model providers are updated.
 - Home Assistant will ask for one restart, as with every update. Server 0.24.1.
 
