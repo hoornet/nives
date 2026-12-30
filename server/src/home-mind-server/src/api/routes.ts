@@ -2,6 +2,7 @@ import { Router, Request, Response } from "express";
 import { z } from "zod";
 import multer from "multer";
 import type { IChatEngine } from "../llm/interface.js";
+import { givesSecret } from "../llm/log-input.js";
 import { loggableError, providerMessage, providerStatus, publicErrorMessage } from "../llm/provider-error.js";
 import type { IMemoryStore } from "../memory/interface.js";
 import type { IConversationStore } from "../memory/types.js";
@@ -299,6 +300,10 @@ export function createRouter(
       }
 
       const { content, category } = parsed.data;
+      // The same promise as in conversation and on the memory page.
+      if (givesSecret(content)) {
+        return res.status(422).json({ error: "Codes, PINs and passwords are not saved" });
+      }
       const id = await memory.addFactIfNew(userId, content, category);
 
       if (id) {

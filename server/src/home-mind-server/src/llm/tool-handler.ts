@@ -161,6 +161,9 @@ function askFirst(
 const NO_LONGER_STORED =
   "That memory is no longer stored; it is gone for good. The user's request is satisfied: tell them it is forgotten. Earlier replies about it were RIGHT: do NOT take them back or apologize for them. Do NOT report a failure, do NOT say you could not find it, and do NOT offer to forget any other memory instead.";
 
+const WITHHELD =
+  "What fits best is a saved code, PIN or password. You can't see it and can't forget it, because anyone who can talk to you could have it read out. NOTHING was deleted. Tell the user that it can be forgotten on the Nives page in Home Assistant's sidebar, where it is listed without its text. Do NOT guess what it says and do NOT offer to forget any other memory instead.";
+
 const COULD_NOT_DELETE =
   "The memory service could not delete that right now. Tell the user it didn't work and to ask again in a moment. They may have to confirm once more.";
 
@@ -630,9 +633,13 @@ async function forgetMemory(input: Record<string, unknown>, ctx?: ToolContext): 
   }
 
   const { memory, userId } = ctx;
-  const facts = await memory.getFacts(userId);
+  const stored = await memory.getFacts(userId);
+  // The model doesn't see a saved code or password, so nothing here may show it one either:
+  // "forget the door code" would have it read out. Whoever names it by its exact text knows it.
+  const withheld = stored.filter((f) => givesSecret(f.content) && factKey(f.content) !== factKey(query));
+  const facts = stored.filter((f) => !withheld.includes(f));
   const kept = await memory.getReplaced(userId);
-  const inUse = new Map(facts.map((f) => [factKey(f.content), f.content]));
+  const inUse = new Map(stored.map((f) => [factKey(f.content), f.content]));
   // What is no longer in use: still kept, or gone since the user was asked about it. Without a
   // conversation nobody can be asked about any of it.
   const asked = ctx.conversationId ? pendingMemories(gateOf(ctx.conversationId, userId)) : [];
@@ -652,6 +659,10 @@ async function forgetMemory(input: Record<string, unknown>, ctx?: ToolContext): 
   // again, or one that could have been about either of two, would land on the next most similar
   // memory, and if the user was asked about that one before, their yes would delete it too.
   const gone = settled.map(({ content }) => ({ id: "", content, createdAt: new Date(0) }));
+  const closest = bestLikeness(query, withheld.map((f) => f.content));
+  if (closest >= SUGGESTION_THRESHOLD && closest > bestLikeness(query, [...facts, ...gone].map((f) => f.content))) {
+    return { no_match: true, message: WITHHELD };
+  }
   const resolution = resolveForgetQuery(query, [...facts, ...gone]);
   // One no longer in use may fit better than any that is. It has to be named exactly, in another call.
   // Codes are left out: they aren't repeated to whoever is asking.
@@ -677,6 +688,9 @@ async function forgetMemory(input: Record<string, unknown>, ctx?: ToolContext): 
       message:
         (forgottenBefore
           ? "Some memories were forgotten in the last 30 days and are still listed on the Nives page in Home Assistant's sidebar. When you tell the user that you don't have this memory, add that it may be one of those, and that it can be put back or deleted for good there. If an earlier reply said that it was forgotten, that was RIGHT: do NOT take it back. "
+          : "") +
+        (withheld.length > 0
+          ? "Some saved memories give a code, PIN or password; you can't see those. If that is what the user means, NEVER say that none is saved: tell them to look on the Nives page in Home Assistant's sidebar, where it is listed without its text and can be forgotten. "
           : "") +
         "No remembered fact matches that. NOTHING was deleted. Do NOT retry with reworded guesses. If the user was trying to change YOUR name or personality, stop using this tool entirely — that is not a stored memory and never will be; tell them to set the \"Custom Prompt\" field on the Nives add-on's Configuration tab (Settings → Apps → Nives → Configuration), writing just the personality they want, which applies once the add-on restarts. " +
         (similar.length === 0

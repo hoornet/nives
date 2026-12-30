@@ -11,7 +11,10 @@ export type FactSource = "learned" | "typed" | "merged" | "migrated";
 export interface IMemoryStore {
   /** Every fact, oldest first. */
   getFacts(userId: string): Promise<Fact[]>;
-  /** The facts for a prompt: all of them if they fit, else the best match for `message`. */
+  /**
+   * The facts for a prompt: all of them if they fit, else the best match for
+   * `message`. Never one that gives a code or password; `getFacts` has those too.
+   */
   getFactsWithinTokenLimit(userId: string, maxTokens: number, message: string): Promise<Fact[]>;
   /**
    * Store the facts and hide the ones they replace, all or nothing. A fact that

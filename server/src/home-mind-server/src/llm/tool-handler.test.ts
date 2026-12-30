@@ -2128,6 +2128,37 @@ describe("handleToolCall forget_memory — a memory that is no longer in use", (
     expect(await forget("Outside temperature is below -5 degrees", "voice")).toMatchObject({ no_match: true, suggestions: [minus, plus] });
   });
 
+  it.each(["front door code", "The front door code is 1234", "door code", "code for the front door"])(
+    "never reads out a saved code to whoever wants it forgotten: %s",
+    async (query) => {
+      await learn("The front door code is 4711");
+      await learn("The front door is green");
+      for (const who of ["voice", "signed in"] as const) {
+        const result = await forget(query, who);
+        expect(result).toMatchObject({ no_match: true, message: expect.stringContaining("Nives page") });
+        expect(JSON.stringify(result)).not.toMatch(/4711|green/);
+      }
+      expect(await using()).toHaveLength(2);
+    }
+  );
+
+  it("still finds what is meant next to a saved code", async () => {
+    await learn("The front door code is 4711");
+    await learn("The front door is green");
+    expect(await forget("The front door is green", "voice")).toMatchObject({ memory_to_forget: "The front door is green" });
+    // Worded so differently that nothing fits: it must not pass for "none is saved".
+    const unlike = JSON.stringify(await forget("Haustürcode", "voice"));
+    expect(unlike).toContain("NEVER say that none is saved");
+    expect(unlike).not.toContain("4711");
+  });
+
+  it("forgets a saved code for someone who names it", async () => {
+    await learn("The front door code is 4711");
+    expect(await forget("The front door code is 4711", "signed in")).toMatchObject({ confirmation_required: true });
+    expect(await forget("The front door code is 4711", "signed in")).toMatchObject({ success: true });
+    expect(await using()).toEqual([]);
+  });
+
   it("never suggests a code that is still kept", async () => {
     await learn("The alarm is an Ajax", [await learn("The alarm code is 4711")]);
     expect(JSON.stringify(await forget("alarm code", "voice"))).not.toContain("4711");

@@ -275,19 +275,19 @@ or ask it to forget something.
   away, with its earlier versions. You can also ask Nives in the app or on the
   dashboard to delete it for good. The same goes for anyone else who isn't
   signed in to Home Assistant. A tablet on the wall counts as whoever is signed
-  in on it. A door, alarm or Wi-Fi code, PIN or password Nives recognises is
-  deleted at once, whoever asks.
+  in on it. A door, alarm or Wi-Fi code, PIN or password that an earlier
+  version saved is deleted at once; forget it on the Nives page.
 - **Anyone who can talk to Nives can hear what it remembers**, at a voice
   satellite as much as in the app, and can teach it something new or ask it to
   forget something. With **Shared memory** off, people signed in to Home
   Assistant each get a memory of their own, but satellites still use the
   household's.
 - **Nives doesn't save door, alarm or Wi-Fi codes, PINs or passwords to its
-  memory**, also when you ask it to; error codes are remembered as usual. It
-  recognises them by how they are said, so if one ever slips through, or you
-  told an earlier version one, ask Nives what it remembers. Then forget it on the
-  Nives page, or have Nives forget it in the app or on the dashboard, not by
-  voice: one it doesn't recognise would stay on the page for 30 days.
+  memory**, also when you ask it to; error codes are remembered as usual. One
+  that an earlier version saved is no longer used or read out. It stays on the
+  Nives page, without its text, until you forget it there. Nives recognises
+  codes by how they are said, so if one ever slips through, forget it on the
+  page too.
 
 **The Nives page.** Nives has a page in Home Assistant's sidebar that everyone
 in the house can open. It lists what Nives remembers for the household, and

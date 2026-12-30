@@ -33,6 +33,18 @@ describe("SqliteMemoryStore", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it("keeps a code saved earlier from the model, and still has it for the memory page", async () => {
+    await learn("default", "The front door code is 4711");
+    await learn("default", "Heating at 21 degrees");
+
+    for (const limit of [1000, 1]) {
+      const forPrompt = await store.getFactsWithinTokenLimit("default", limit, "What is the front door code?");
+      expect(JSON.stringify(forPrompt)).not.toContain("4711");
+    }
+    expect(await store.getFactsWithinTokenLimit("default", 1000, "")).toMatchObject([{ content: "Heating at 21 degrees" }]);
+    expect(await contents("default")).toEqual(["The front door code is 4711", "Heating at 21 degrees"]);
+  });
+
   it("returns what it was given, also after a restart", async () => {
     vi.useFakeTimers({ now: new Date("2026-12-19T10:00:00Z") });
     await store.addFacts("default", [
