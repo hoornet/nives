@@ -129,6 +129,13 @@ export function givesSecret(text: string): boolean {
   );
 }
 
+/** Whether a request is about a code, PIN or password, whichever it is: "alarm code", "koda za alarm", but not "postal code". */
+export function namesCode(text: string): boolean {
+  return [text, english(text)].some((form) =>
+    /(?<![a-z])(codes?|pins?)(?![a-z])|passw|passcode|passphrase/i.test(form.replace(OPENS_NOTHING, " "))
+  );
+}
+
 export function describeToolInput(toolName: string, input: unknown): string {
   if (toolName === "forget_memory") return HIDDEN;
   const shown = JSON.stringify(input, (_key, value: unknown) => unpacked(value)) ?? "null";

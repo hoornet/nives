@@ -25,9 +25,10 @@ import {
   MATCH_THRESHOLD,
   MAX_CANDIDATES,
   SUGGESTION_THRESHOLD,
+  type ResolutionResult,
 } from "../memory/fact-resolution.js";
 import type { Fact, ReplacedFact } from "../memory/types.js";
-import { describeToolFailure, describeToolInput, givesSecret } from "./log-input.js";
+import { describeToolFailure, describeToolInput, givesSecret, namesCode } from "./log-input.js";
 
 /**
  * Per-request context for tools that need conversation continuity (e.g. the
@@ -162,7 +163,20 @@ const NO_LONGER_STORED =
   "That memory is no longer stored; it is gone for good. The user's request is satisfied: tell them it is forgotten. Earlier replies about it were RIGHT: do NOT take them back or apologize for them. Do NOT report a failure, do NOT say you could not find it, and do NOT offer to forget any other memory instead.";
 
 const WITHHELD =
-  "What fits best is a saved code, PIN or password. You can't see it and can't forget it, because anyone who can talk to you could have it read out. NOTHING was deleted. Tell the user that it can be forgotten on the Nives page in Home Assistant's sidebar, where it is listed without its text. Do NOT guess what it says and do NOT offer to forget any other memory instead.";
+  "An earlier version saved codes, PINs or passwords. You can't see them and can't forget them, because anyone who can talk to you could have them read out. NOTHING was deleted. Tell the user that they can be forgotten on the Nives page in Home Assistant's sidebar, where they are listed without their text. Do NOT guess what they say, do NOT claim that the one the user means is among them, and do NOT offer to forget any other memory instead.";
+
+/**
+ * Whether a request is about a code the model can't see. Decided by the request and the other
+ * memories alone: comparing it with the codes themselves would answer a right guess differently.
+ */
+function isAboutCodes(query: string, others: { content: string }[], found: ResolutionResult): boolean {
+  if (others.some((f) => factKey(f.content) === factKey(query))) return false;
+  if (givesSecret(query)) return true;
+  if (!namesCode(query)) return false;
+  // "The garage has a code lock" names one too, and is what was asked for.
+  const fits = found.status === "match" ? [found.group] : found.status === "ambiguous" ? found.candidates : [];
+  return !fits.some((memory) => namesCode(memory.content));
+}
 
 const COULD_NOT_DELETE =
   "The memory service could not delete that right now. Tell the user it didn't work and to ask again in a moment. They may have to confirm once more.";
@@ -659,11 +673,10 @@ async function forgetMemory(input: Record<string, unknown>, ctx?: ToolContext): 
   // again, or one that could have been about either of two, would land on the next most similar
   // memory, and if the user was asked about that one before, their yes would delete it too.
   const gone = settled.map(({ content }) => ({ id: "", content, createdAt: new Date(0) }));
-  const closest = bestLikeness(query, withheld.map((f) => f.content));
-  if (closest >= SUGGESTION_THRESHOLD && closest > bestLikeness(query, [...facts, ...gone].map((f) => f.content))) {
+  const resolution = resolveForgetQuery(query, [...facts, ...gone]);
+  if (withheld.length > 0 && isAboutCodes(query, [...facts, ...gone], resolution)) {
     return { no_match: true, message: WITHHELD };
   }
-  const resolution = resolveForgetQuery(query, [...facts, ...gone]);
   // One no longer in use may fit better than any that is. It has to be named exactly, in another call.
   // Codes are left out: they aren't repeated to whoever is asking.
   const similar = hidden.filter((c) => likeness(query, c) >= SUGGESTION_THRESHOLD && !givesSecret(c));

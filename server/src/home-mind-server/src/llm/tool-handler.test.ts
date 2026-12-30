@@ -2142,12 +2142,45 @@ describe("handleToolCall forget_memory — a memory that is no longer in use", (
     }
   );
 
+  it.each([
+    ["is elephant", "is giraffe"],
+    ["password elephant green", "password giraffe green"],
+    ["The guest Wi-Fi password is elephant", "The guest Wi-Fi password is giraffe"],
+  ])("gives the same answer to a right guess and a wrong one: %s", async (right, wrong) => {
+    await learn("The Wi-Fi password is elephant");
+    await learn("The front door is green");
+    await learn("The garage has a code lock");
+    expect(await forget(right, "voice")).toEqual(await forget(wrong, "voice"));
+  });
+
+  it("points to the page only when a code is saved, also for one that is given without the word", async () => {
+    await learn("The front door is green");
+    expect((await forget("alarm code", "voice")).message).not.toContain("An earlier version saved");
+    await learn("The gate opens with 2580");
+    expect((await forget("The gate opens with 1234", "voice")).message).toContain("An earlier version saved");
+  });
+
+  it("forgets the one that is named exactly, also when there are others", async () => {
+    await learn("The alarm code is 4711");
+    await learn("The gate code is 2580");
+    expect(await forget("The gate code is 2580", "signed in")).toMatchObject({ confirmation_required: true });
+    expect(await forget("The gate code is 2580", "signed in")).toMatchObject({ success: true });
+    expect(await using()).toEqual(["The alarm code is 4711"]);
+  });
+
+  it("finds another memory that names a code", async () => {
+    await learn("The alarm code is 4711");
+    await learn("User's favourite editor is VS Code");
+    expect(await forget("User's favorite editor is VS Code", "voice")).toMatchObject({ memory_to_forget: "User's favourite editor is VS Code" });
+  });
+
   it("still finds what is meant next to a saved code", async () => {
     await learn("The front door code is 4711");
     await learn("The front door is green");
     expect(await forget("The front door is green", "voice")).toMatchObject({ memory_to_forget: "The front door is green" });
     // Worded so differently that nothing fits: it must not pass for "none is saved".
-    const unlike = JSON.stringify(await forget("Haustürcode", "voice"));
+    expect(await forget("Haustürcode", "voice")).toMatchObject({ message: expect.stringContaining("Nives page") });
+    const unlike = JSON.stringify(await forget("skrivnost", "voice"));
     expect(unlike).toContain("NEVER say that none is saved");
     expect(unlike).not.toContain("4711");
   });
