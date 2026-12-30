@@ -25,9 +25,10 @@ import {
   MATCH_THRESHOLD,
   MAX_CANDIDATES,
   SUGGESTION_THRESHOLD,
+  type ResolutionResult,
 } from "../memory/fact-resolution.js";
 import type { Fact, ReplacedFact } from "../memory/types.js";
-import { describeToolFailure, describeToolInput, givesSecret } from "./log-input.js";
+import { describeToolFailure, describeToolInput, givesSecret, namesCode } from "./log-input.js";
 
 /**
  * Per-request context for tools that need conversation continuity (e.g. the
@@ -91,7 +92,7 @@ async function notInUseResult(
 ): Promise<Record<string, unknown> | null> {
   if (!ctx.conversationId) return null;
   const conversationId = gateOf(ctx.conversationId, userId);
-  const text = hidden.find((old) => factKey(old) === factKey(query));
+  const text = hidden.find((old) => names(query, old));
   if (text === undefined) return null;
   noteForgetTargets(ctx, text);
   if (!kept.some((r) => factKey(r.content) === factKey(text))) {
@@ -160,6 +161,25 @@ function askFirst(
 
 const NO_LONGER_STORED =
   "That memory is no longer stored; it is gone for good. The user's request is satisfied: tell them it is forgotten. Earlier replies about it were RIGHT: do NOT take them back or apologize for them. Do NOT report a failure, do NOT say you could not find it, and do NOT offer to forget any other memory instead.";
+
+const WITHHELD =
+  "An earlier version saved codes, PINs or passwords. You can't see them and can't forget them, because anyone who can talk to you could have them read out. NOTHING was deleted. Tell the user that they can be forgotten on the Nives page in Home Assistant's sidebar, where they are listed without their text. Do NOT guess what they say, do NOT claim that the one the user means is among them, and do NOT offer to forget any other memory instead. Only if the user asked about something else than a code, PIN or password, call forget_memory again with the exact text of that memory.";
+
+/**
+ * Whether a request names a memory by its text. A code has to match to the letter, because the
+ * answer quotes the stored text: someone who has it nearly right would be told the rest.
+ */
+const names = (query: string, content: string) =>
+  givesSecret(content) ? query === content : factKey(query) === factKey(content);
+
+/**
+ * Whether a request is about a code the model can't see. Decided by the request alone, unless it
+ * is the text of a memory the model does see ("The garage has a code lock"). Comparing it with the
+ * codes themselves would answer a right guess differently.
+ */
+function isAboutCodes(query: string, others: { content: string }[]): boolean {
+  return (givesSecret(query) || namesCode(query)) && !others.some((f) => names(query, f.content));
+}
 
 const COULD_NOT_DELETE =
   "The memory service could not delete that right now. Tell the user it didn't work and to ask again in a moment. They may have to confirm once more.";
@@ -630,9 +650,13 @@ async function forgetMemory(input: Record<string, unknown>, ctx?: ToolContext): 
   }
 
   const { memory, userId } = ctx;
-  const facts = await memory.getFacts(userId);
+  const stored = await memory.getFacts(userId);
+  // The model doesn't see a saved code or password, so nothing here may show it one either:
+  // "forget the door code" would have it read out. Whoever names it by its exact text knows it.
+  const withheld = stored.filter((f) => givesSecret(f.content) && !names(query, f.content));
+  const facts = stored.filter((f) => !withheld.includes(f));
   const kept = await memory.getReplaced(userId);
-  const inUse = new Map(facts.map((f) => [factKey(f.content), f.content]));
+  const inUse = new Map(stored.map((f) => [factKey(f.content), f.content]));
   // What is no longer in use: still kept, or gone since the user was asked about it. Without a
   // conversation nobody can be asked about any of it.
   const asked = ctx.conversationId ? pendingMemories(gateOf(ctx.conversationId, userId)) : [];
@@ -653,6 +677,9 @@ async function forgetMemory(input: Record<string, unknown>, ctx?: ToolContext): 
   // memory, and if the user was asked about that one before, their yes would delete it too.
   const gone = settled.map(({ content }) => ({ id: "", content, createdAt: new Date(0) }));
   const resolution = resolveForgetQuery(query, [...facts, ...gone]);
+  if (withheld.length > 0 && isAboutCodes(query, [...facts, ...gone])) {
+    return { no_match: true, message: WITHHELD };
+  }
   // One no longer in use may fit better than any that is. It has to be named exactly, in another call.
   // Codes are left out: they aren't repeated to whoever is asking.
   const similar = hidden.filter((c) => likeness(query, c) >= SUGGESTION_THRESHOLD && !givesSecret(c));
@@ -677,6 +704,9 @@ async function forgetMemory(input: Record<string, unknown>, ctx?: ToolContext): 
       message:
         (forgottenBefore
           ? "Some memories were forgotten in the last 30 days and are still listed on the Nives page in Home Assistant's sidebar. When you tell the user that you don't have this memory, add that it may be one of those, and that it can be put back or deleted for good there. If an earlier reply said that it was forgotten, that was RIGHT: do NOT take it back. "
+          : "") +
+        (withheld.length > 0
+          ? "Some saved memories give a code, PIN or password; you can't see those. If that is what the user means, NEVER say that none is saved: tell them to look on the Nives page in Home Assistant's sidebar, where it is listed without its text and can be forgotten. "
           : "") +
         "No remembered fact matches that. NOTHING was deleted. Do NOT retry with reworded guesses. If the user was trying to change YOUR name or personality, stop using this tool entirely — that is not a stored memory and never will be; tell them to set the \"Custom Prompt\" field on the Nives add-on's Configuration tab (Settings → Apps → Nives → Configuration), writing just the personality they want, which applies once the add-on restarts. " +
         (similar.length === 0

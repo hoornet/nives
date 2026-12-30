@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.15.3
+
+- **Nives no longer uses door, alarm or Wi-Fi codes, PINs or passwords that an earlier version saved.** Since 2.13.4 it doesn't save them any more; now it also leaves out the ones it still has. If you had Nives tell guests the Wi-Fi password, it won't do that any longer. The Nives page in Home Assistant's sidebar lists them without their text: please open it and forget them there.
+- **Nives recognises more ways of giving a code**, also without the word code or password. It goes by how something is said, so if you ever told it a code in other words or in another language, look for it on the page and forget it.
+- A few other memories with a number in them may be taken for a code and left out too. If Nives no longer knows something like that, please tell it again in other words.
+- Home Assistant will ask for one restart, as with every update. Server 0.24.3.
+
 ## 2.15.2
 
 - **OpenAI: a new model when you haven't picked one.** With **Provider** set to `openai` and **Model** left empty, Nives now uses `gpt-6-luna`. It takes over from `gpt-5-mini`, which OpenAI ended on 11 December 2026, and costs less. If you entered a model yourself, that one stays. `gpt-5`, `gpt-5-mini`, `gpt-5-nano` and `o3` have all ended, so if yours is one of them, please pick another or leave **Model** empty.

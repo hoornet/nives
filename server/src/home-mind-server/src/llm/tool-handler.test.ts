@@ -2128,6 +2128,83 @@ describe("handleToolCall forget_memory — a memory that is no longer in use", (
     expect(await forget("Outside temperature is below -5 degrees", "voice")).toMatchObject({ no_match: true, suggestions: [minus, plus] });
   });
 
+  it.each(["front door code", "The front door code is 1234", "door code", "code for the front door"])(
+    "never reads out a saved code to whoever wants it forgotten: %s",
+    async (query) => {
+      await learn("The front door code is 4711");
+      await learn("The front door is green");
+      for (const who of ["voice", "signed in"] as const) {
+        const result = await forget(query, who);
+        expect(result).toMatchObject({ no_match: true, message: expect.stringContaining("Nives page") });
+        expect(JSON.stringify(result)).not.toMatch(/4711|green/);
+      }
+      expect(await using()).toHaveLength(2);
+    }
+  );
+
+  it.each([
+    ["is elephant", "is giraffe"],
+    ["password elephant green", "password giraffe green"],
+    ["The guest Wi-Fi password is elephant", "The guest Wi-Fi password is giraffe"],
+  ])("gives the same answer to a right guess and a wrong one: %s", async (right, wrong) => {
+    await learn("The Wi-Fi password is elephant");
+    await learn("The front door is green");
+    await learn("The garage has a code lock");
+    expect(await forget(right, "voice")).toEqual(await forget(wrong, "voice"));
+  });
+
+  it("points to the page only when a code is saved, also for one that is given without the word", async () => {
+    await learn("The front door is green");
+    expect((await forget("alarm code", "voice")).message).not.toContain("An earlier version saved");
+    await learn("The gate opens with 2580");
+    expect((await forget("The gate opens with 1234", "voice")).message).toContain("An earlier version saved");
+  });
+
+  it("forgets the one that is named exactly, also when there are others", async () => {
+    await learn("The alarm code is 4711");
+    await learn("The gate code is 2580");
+    expect(await forget("The gate code is 2580", "signed in")).toMatchObject({ confirmation_required: true });
+    expect(await forget("The gate code is 2580", "signed in")).toMatchObject({ success: true });
+    expect(await using()).toEqual(["The alarm code is 4711"]);
+  });
+
+  it("finds another memory that names a code by its text only, and never offers it instead", async () => {
+    await learn("The front door code is 4711");
+    await learn("The front door has a code lock");
+    const result = await forget("the front door code", "voice");
+    expect(result).toMatchObject({ no_match: true, message: expect.stringContaining("Nives page") });
+    expect(JSON.stringify(result)).not.toContain("The front door has");
+    expect(await forget("the front door has a code lock", "voice")).toMatchObject({ memory_to_forget: "The front door has a code lock" });
+  });
+
+  it.each(["in use", "replaced"])("doesn't correct a password that is nearly right: %s", async (state) => {
+    const id = await learn("The Wi-Fi password is Elephant!!");
+    if (state === "replaced") await learn("Ana likes tea in the morning", [id]);
+    for (const near of ["The Wi-Fi password is elephant", "The Wi-Fi password is Elephant!", "The Wi-Fi password is Elephant"]) {
+      const result = await forget(near, "voice");
+      expect(result).toMatchObject({ no_match: true });
+      expect(JSON.stringify(result)).not.toMatch(/elephant/i);
+    }
+  });
+
+  it("still finds what is meant next to a saved code", async () => {
+    await learn("The front door code is 4711");
+    await learn("The front door is green");
+    expect(await forget("The front door is green", "voice")).toMatchObject({ memory_to_forget: "The front door is green" });
+    // Worded so differently that nothing fits: it must not pass for "none is saved".
+    expect(await forget("Haustürcode", "voice")).toMatchObject({ message: expect.stringContaining("Nives page") });
+    const unlike = JSON.stringify(await forget("skrivnost", "voice"));
+    expect(unlike).toContain("NEVER say that none is saved");
+    expect(unlike).not.toContain("4711");
+  });
+
+  it("forgets a saved code for someone who names it", async () => {
+    await learn("The front door code is 4711");
+    expect(await forget("The front door code is 4711", "signed in")).toMatchObject({ confirmation_required: true });
+    expect(await forget("The front door code is 4711", "signed in")).toMatchObject({ success: true });
+    expect(await using()).toEqual([]);
+  });
+
   it("never suggests a code that is still kept", async () => {
     await learn("The alarm is an Ajax", [await learn("The alarm code is 4711")]);
     expect(JSON.stringify(await forget("alarm code", "voice"))).not.toContain("4711");

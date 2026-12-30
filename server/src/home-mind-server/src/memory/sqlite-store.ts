@@ -173,7 +173,10 @@ export class SqliteMemoryStore implements IMemoryStore {
 
   async getFactsWithinTokenLimit(userId: string, maxTokens: number, message: string): Promise<Fact[]> {
     if (this.importPending) return [];
-    return selectFacts(await this.getFacts(userId), maxTokens, message);
+    // A code or password saved before Nives stopped saving them stays out: what
+    // the model reads, it can repeat to whoever is talking to it.
+    const facts = (await this.getFacts(userId)).filter((fact) => !givesSecret(fact.content));
+    return selectFacts(facts, maxTokens, message);
   }
 
   async addFacts(userId: string, facts: ExtractedFact[], source: FactSource = "learned"): Promise<string[]> {
