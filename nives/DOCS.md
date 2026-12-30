@@ -287,7 +287,8 @@ or ask it to forget something.
   that an earlier version saved is no longer used or read out. It stays on the
   Nives page, without its text, until you forget it there. Nives recognises
   codes by how they are said, so if one ever slips through, forget it on the
-  page too.
+  page too. The other way round, a few memories with a number in them may be
+  taken for a code; please tell Nives those again in other words.
 
 **The Nives page.** Nives has a page in Home Assistant's sidebar that everyone
 in the house can open. It lists what Nives remembers for the household, and
