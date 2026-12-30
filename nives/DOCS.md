@@ -54,7 +54,7 @@ appears as a **Text-to-speech** choice in your Assist pipeline (Settings → Voi
 assistants), speaking in a voice native to that language rather than a foreign
 one sounding out the words. (In a hurry? Reloading the Nives integration under
 Settings → Devices & services makes it appear at once.) Speaking is paid from
-your OpenRouter key, and costs a fraction of a cent per reply.
+your OpenRouter key.
 
 Three voices are available today, all Slovene:
 
@@ -63,12 +63,14 @@ Three voices are available today, all Slovene:
 | `off` | Your Assist pipeline's own voice (the default) |
 | `slovene_female` | A woman's voice |
 | `slovene_male` | A man's voice |
-| `slovene_female_premium` | A woman's voice that sounds more natural, about twice the price per reply |
+| `slovene_female_premium` | A woman's voice that sounds more natural, at three to four times the price |
 
 The premium voice is the one we would pick for a home that talks to Nives a lot:
-it reads like a person rather than a careful announcer. All of them cost a
-fraction of a cent per reply, so the difference only shows on a busy day. A
-premium man's voice will follow when one passes the same listening test.
+it reads like a person rather than a careful announcer. It costs about one US
+cent for two sentences. For 50 replies of 100 characters a day, that is about
+$12 a month, against about $3 with a standard voice (prices as of December
+2026). A premium man's voice will follow when one passes the same listening
+test.
 
 More languages will follow as each is tested. A voice is added only when it is
 genuinely good in that language — a bad voice is worse than none, and the local

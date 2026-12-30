@@ -203,16 +203,19 @@ if [ "$VOICE_CHOICE" != "off" ] && [ -n "$VOICE_KEY" ]; then
     # since a voice name only means something to its own model. Petra and Rok
     # moved from microsoft/mai-voice-2 (expires 2026-12-31) to mai-voice-2.1 in
     # 2.10.0: same Azure voices, Rok's test clip came back byte for byte the
-    # same. The "premium" voice (2.8.0) is ElevenLabs v4 jessica, the one voice
-    # that put the word stress right in every render of the 2026-10 Slovene
-    # bake-off once the language is pinned (the server pins it); there is no
-    # male premium voice yet. It costs about twice the standard voices per
-    # reply, still a fraction of a cent. The server decides per model whether
-    # numbers and initialisms are spelled out for the voice.
+    # same. The "premium" voice is Talia on ElevenLabs v4 since 2.15.1, given by
+    # its voice ID: the voices OpenRouter knows by name are ElevenLabs' Default
+    # voices, which it retires after 2026-12-31, and jessica, used until then,
+    # is one of them. Talia was picked by ear from the replacements ElevenLabs
+    # lists, because it stresses the words right. There is no male premium voice
+    # yet. It costs three to four times as much as the standard voices ($80
+    # against $22 per million characters in 2026-12). The server decides per
+    # model whether numbers and initialisms are spelled out for the voice, and
+    # what else the voice needs to be told.
     case "$VOICE_CHOICE" in
         slovene_female)         TTS_MODEL_ID="microsoft/mai-voice-2.1"; TTS_VOICE_ID="sl-SI-PetraNeural"; TTS_LANG="sl"; TTS_GENDER="female" ;;
         slovene_male)           TTS_MODEL_ID="microsoft/mai-voice-2.1"; TTS_VOICE_ID="sl-SI-RokNeural";   TTS_LANG="sl"; TTS_GENDER="male" ;;
-        slovene_female_premium) TTS_MODEL_ID="elevenlabs/eleven-v4";    TTS_VOICE_ID="jessica";           TTS_LANG="sl"; TTS_GENDER="female" ;;
+        slovene_female_premium) TTS_MODEL_ID="elevenlabs/eleven-v4";    TTS_VOICE_ID="OZ0L6eISlOejga3XjDFt"; TTS_LANG="sl"; TTS_GENDER="female" ;;
         *)                      TTS_MODEL_ID=""; TTS_VOICE_ID=""; TTS_LANG=""; TTS_GENDER="" ;;
     esac
     if [ -n "$TTS_VOICE_ID" ]; then

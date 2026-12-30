@@ -81,7 +81,7 @@ const results = await Promise.all(CASES.map((c) => reply(system, c.q, c.data)));
 async function spokenValues(text: string): Promise<string> {
   const a = await fetch("https://openrouter.ai/api/v1/audio/speech", {
     method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ model: "microsoft/mai-voice-2", input: text,
+    body: JSON.stringify({ model: "microsoft/mai-voice-2.1", input: text,
       voice: "sl-SI-PetraNeural", response_format: "mp3" }),
   });
   const form = new FormData();

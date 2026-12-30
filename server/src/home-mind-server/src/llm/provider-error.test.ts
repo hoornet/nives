@@ -24,6 +24,8 @@ describe("the SDKs' own log", () => {
 });
 
 describe("provider errors", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
   it("leaves enough in the log to find the cause", () => {
     expect(loggableError(anthropic(401, "authentication_error", "invalid x-api-key"))).toBe(
       "HTTP 401 authentication_error: invalid x-api-key (request req_1)"
@@ -59,6 +61,21 @@ describe("provider errors", () => {
     ].map(loggableError);
     expect(logged.join("\n")).not.toMatch(/WXYZ|1234567890|session=cookie/);
     expect(logged[0]).toContain("HTTP 401 invalid_api_key: Incorrect API key provided: (key)");
+  });
+
+  it("keeps the keys it was started with out of the log, whatever they look like", () => {
+    const key = "00000000-0000-4000-8000-000000000000";
+    vi.stubEnv("OPENAI_API_KEY", key);
+    vi.stubEnv("TTS_API_KEY", "ollama");
+    expect(loggableError(openai(401, { message: `Incorrect API key provided: ${key}`, code: key }))).toBe(
+      "HTTP 401: Incorrect API key provided: (key) (request req_1)"
+    );
+    // The text is cut at 1000 characters: not through a key.
+    expect(loggableError(openai(400, { message: `"${"and so on ".repeat(98)}" ${key}` }))).toBe("HTTP 400: (quoted text) (key) (request req_1)");
+    expect(loggableError(OpenAI.APIError.generate(401, { error: { message: "Bad key" } }, undefined, new Headers({ "x-request-id": key })))).toBe(
+      "HTTP 401: Bad key"
+    );
+    expect(loggableError(openai(404, { message: "ollama has no model m" }))).toContain("ollama has no model m");
   });
 
   it("says why there was no connection", () => {
@@ -124,15 +141,30 @@ describe("provider errors", () => {
 
     it("does not repeat a key that can't be sent", async () => {
       const apiKey = "sk-first\nWXYZ";
-      for (const request of [
-        () => new Anthropic({ apiKey, fetch: answer("") }).messages.create({ ...ask, max_tokens: 5 }),
-        () => new OpenAI({ apiKey, fetch: answer("") }).chat.completions.create(ask),
-      ]) {
+      // What each SDK says itself, so that a change of its wording is noticed here.
+      for (const [request, own] of [
+        [
+          () => new Anthropic({ apiKey, fetch: answer("") }).messages.create({ ...ask, max_tokens: 5 }),
+          "The value of the `Authorization` header contains",
+        ],
+        [
+          () => new Anthropic({ apiKey, fetch: answer("") }).messages.stream({ ...ask, max_tokens: 5 }).finalMessage(),
+          "The value of the `Authorization` header contains",
+        ],
+        [() => new OpenAI({ apiKey, fetch: answer("") }).chat.completions.create(ask), "WXYZ"],
+      ] as const) {
         const error = await failure(request);
-        expect(String(error)).toContain("WXYZ");
-        expect(loggableError(error)).toContain("the API key contains a character that can't be sent");
+        expect(String(error)).toContain(own);
+        expect(loggableError(error)).toBe("the API key contains a character that can't be sent, such as a line break");
+        expect(publicErrorMessage(error)).toMatch(/^The request could not be sent: the API key .* Enter it again\.$/);
         expect(`${loggableError(error)} ${publicErrorMessage(error)}`).not.toContain("WXYZ");
       }
+      // Another header is no reason to enter the key again.
+      const other = await failure(() =>
+        new Anthropic({ apiKey: "k", defaultHeaders: { "X-Example": "a\nWXYZ" }, fetch: answer("") }).messages.create({ ...ask, max_tokens: 5 })
+      );
+      expect(publicErrorMessage(other)).toContain("The value of the `X-Example` header");
+      expect(`${loggableError(other)} ${publicErrorMessage(other)}`).not.toMatch(/WXYZ|API key/);
     });
 
     const refused = (body: unknown, id = "req_1") => async () =>

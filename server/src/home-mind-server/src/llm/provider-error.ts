@@ -33,13 +33,14 @@ const BAD_KEY = "the API key contains a character that can't be sent, such as a 
 /**
  * Failures without an answer from the provider whose message quotes what it is
  * about: JSON.parse the text it could not read, fetch the header with the key.
- * The SDKs pass both on, sometimes wrapped in an error of their own.
+ * The SDKs pass both on, sometimes wrapped in an error of their own. Anthropic's
+ * only names the header, so what it says about any other header can pass.
  */
 function quotingFailure(error: unknown): string | undefined {
   if (!(error instanceof Error) || isProviderError(error)) return undefined;
   if (error instanceof SyntaxError || error.cause instanceof SyntaxError) return NOT_JSON;
   const fromRequest = error instanceof TypeError || isSdkError(error);
-  return fromRequest && /header value|ByteString/i.test(error.message) ? BAD_KEY : undefined;
+  return fromRequest && /header value|value of the `(?:authorization|x-api-key)` header|ByteString/i.test(error.message) ? BAD_KEY : undefined;
 }
 
 const isSdkError = (error: unknown): error is Error =>
@@ -130,7 +131,7 @@ function kindOf(error: ProviderError, allowed: (name: string) => boolean): strin
 /** Only what looks like an id: it comes from a header the provider fills in. */
 function requestIdOf(error: ProviderError): string | undefined {
   const id = error.requestID;
-  return id && /^[\w-]{1,80}$/.test(id) && !KEY_PREFIX.test(id) ? id : undefined;
+  return id && /^[\w-]{1,80}$/.test(id) && !KEY_PREFIX.test(id) && withoutOwnKeys(id) === id ? id : undefined;
 }
 
 function reasonOf(error: ProviderError): string {
@@ -184,9 +185,17 @@ function deepestCause(error: Error): string | undefined {
 
 const KEY_PREFIX = /(?:^|[-_])(?:sk|gsk|pk|hf|xai|pplx)[-_]|AIza/;
 
+/** Blanks out the keys the server was started with: a provider may repeat one, and not every key looks like one. */
+const withoutOwnKeys = (message: string): string =>
+  ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "STT_API_KEY", "TTS_API_KEY"]
+    .map((name) => process.env[name]?.trim() ?? "")
+    // Anything shorter is a local model's stand-in, such as "ollama", and can be part of any sentence.
+    .filter((key) => key.length >= 8)
+    .reduce((rest, key) => rest.replaceAll(key, "(key)"), message);
+
 /** A provider's words without data, keys and quoted sentences, on one line. As good as it gets for free text. */
 function clean(message: string): string {
-  const line = message
+  const line = withoutOwnKeys(message)
     .slice(0, 1000)
     .replace(/\s+/g, " ")
     // From where data starts, as in `failed: {"input": …`, but not at `messages[0]`.
