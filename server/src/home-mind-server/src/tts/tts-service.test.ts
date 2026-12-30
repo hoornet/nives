@@ -107,6 +107,28 @@ describe("OpenAITtsService", () => {
       expect(create.mock.calls[0][0].provider).toEqual({ options: { elevenlabs: { language_code: "sl" } } });
     });
 
+    it("gives \"Ugasnila\" in phonetic script where it starts a sentence, and only there", async () => {
+      // With the Slovene sentence in front, the voice puts the stress of this one word on the "a".
+      const { svc, create } = elevenLabs("sl");
+      await svc.synthesize("Ugasnila sem luč v spalnici.");
+      await svc.synthesize("V redu. Ugasnila sem luč, v kuhinji pa sem jo ugasnila že prej.");
+      expect(create.mock.calls.map(([body]) => body.input)).toEqual([
+        "/uɡasˈniːla/ sem luč v spalnici.",
+        "V redu. /uɡasˈniːla/ sem luč, v kuhinji pa sem jo ugasnila že prej.",
+      ]);
+    });
+
+    it.each([
+      ["another model", "elevenlabs/eleven-v3", "sl"],
+      ["another language", "elevenlabs/eleven-v4", "hr"],
+      ["an unknown language", "elevenlabs/eleven-v4", undefined],
+      ["a Microsoft voice", "microsoft/mai-voice-2.1", "sl"],
+    ])("writes the word as usual for %s", async (_name, model, language) => {
+      const { svc, create } = elevenLabs(language, model);
+      await svc.synthesize("Ugasnila sem luč v spalnici.");
+      expect(create.mock.calls[0][0].input).toBe("Ugasnila sem luč v spalnici.");
+    });
+
     it("sends no options when the language isn't known", async () => {
       const { svc, create } = elevenLabs();
       await svc.synthesize("Dober dan.");

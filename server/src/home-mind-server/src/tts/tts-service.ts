@@ -33,13 +33,23 @@ const baseLanguage = (language?: string): string | undefined =>
 const SLOVENE_LEAD_IN = "Dober dan, tukaj Nives. Z veseljem vam povem, kaj se dogaja v vaši hiši.";
 
 /**
+ * SLOVENE_LEAD_IN has one side effect: "Ugasnila" gets the stress on the "a" instead of the "i" at the start
+ * of a reply, in every take, and now and then at the start of a later sentence. A stress mark in the
+ * spelling changes nothing, so the voice gets this word in phonetic script between slashes, which the v4
+ * models read. Inside a sentence it is fine as written, and so are nine other verbs Nives starts its replies
+ * with (Prižgala, Izklopila, Nastavila, ...). Judged by ear and by the length of the "a", speech-eval
+ * 2026-12-29.
+ */
+const stressUgasnila = (text: string): string => text.replace(/\bUgasnila\b/g, "/uɡasˈniːla/");
+
+/**
  * What a given voice model needs on the way in. Two things differ between the voices we ship:
  *
  * - The Azure neural voices (microsoft/mai-voice-2.1, Petra/Rok) inflect a bare Slovene numeral for a
  *   case the sentence never asked for and run the letters of "CO2" into a non-word, so the text is
  *   spelled out for them by prepareTextForSpeech. ElevenLabs reads "156 enot", "CO2" and "PM2,5"
  *   correctly as written (verified by ear and by STT round trip, speech-eval 2026-10-11), and the
- *   letter names only make it worse, so it gets the written reply untouched.
+ *   letter names only make it worse, so it gets the written reply, but for one word (stressUgasnila).
  * - ElevenLabs guesses the language from the text and, on a short Slovene sentence, sometimes guesses a
  *   neighbour, which comes out as wrong word stress. So it is told the language, in
  *   `provider.options.elevenlabs.language_code`, the nesting OpenRouter forwards (a top-level
@@ -75,11 +85,14 @@ export class OpenAITtsService implements ITtsService {
 
   async synthesize(text: string, language?: string): Promise<Buffer> {
     const lang = language ?? this.language;
+    const code = baseLanguage(lang);
     const profile = voiceProfile(this.model);
+    const leadIn = profile.leadIn && code === "sl";
     // What the caller displays keeps its digits and its "PM2,5"; only what the voice receives
     // changes, and only for voices that need it (see voiceProfile).
-    const spoken = profile.spellForSpeech ? prepareTextForSpeech(text, lang) : text;
-    const code = baseLanguage(lang);
+    let spoken = text;
+    if (profile.spellForSpeech) spoken = prepareTextForSpeech(text, lang);
+    else if (leadIn) spoken = stressUgasnila(text);
     const extra =
       profile.forceLanguage && code
         ? {
@@ -87,7 +100,7 @@ export class OpenAITtsService implements ITtsService {
               options: {
                 elevenlabs: {
                   language_code: code,
-                  ...(profile.leadIn && code === "sl" ? { previous_text: SLOVENE_LEAD_IN } : {}),
+                  ...(leadIn ? { previous_text: SLOVENE_LEAD_IN } : {}),
                 },
               },
             },
