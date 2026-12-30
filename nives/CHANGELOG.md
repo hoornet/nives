@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.15.2
+
+- **OpenAI: a new model when you haven't picked one.** With **Provider** set to `openai` and **Model** left empty, Nives now uses `gpt-6-luna`. It takes over from `gpt-5-mini`, which OpenAI ended on 11 December 2026, and costs less. If you entered a model yourself, that one stays.
+- **OpenAI's newer models.** Some of them, such as `gpt-5.6-luna` and `gpt-6-luna`, accept Nives's tools only without thinking. Nives now notices that and turns thinking off for them, whatever **Thinking Effort** says.
+- OpenAI ends `gpt-4o`, `gpt-4.1` and `gpt-4o-mini`, which was the example in the settings, on 14 January 2027. If you use one of them, please pick another model before then, or leave **Model** empty.
+- Home Assistant will ask for one restart, as with every update. Server 0.24.2.
+
 ## 2.15.1
 
 - **A new speaker for the premium Slovene voice.** ElevenLabs, the company behind it, retires the voice Nives has used so far after 31 December 2026. `slovene_female_premium` now speaks with another woman's voice from the same company, which we picked by ear from the ones ElevenLabs offers in its place. Your setting stays as it is. If you use this voice, please update before the end of the year, because after that an earlier version of Nives may stay silent.

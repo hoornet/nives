@@ -643,6 +643,39 @@ describe("OpenAIChatEngine", () => {
       expect(mockCreate.mock.calls[2][0]).not.toHaveProperty("reasoning_effort");
     });
 
+    // Which of the two OpenAI checks first is not documented.
+    it.each(["max_tokens", "tools"])("becomes none for a model that takes tools only that way (%s refused first)", async (first) => {
+      vi.spyOn(console, "info").mockImplementation(() => {});
+      // As OpenAI answers for gpt-6-luna when nothing is configured.
+      const capRejection = Object.assign(
+        new Error("400 Unsupported parameter: 'max_tokens'. Use 'max_completion_tokens' instead."),
+        { status: 400, param: "max_tokens", code: "unsupported_parameter" }
+      );
+      const toolsRejection = Object.assign(
+        new Error(
+          "400 Function tools with reasoning_effort are not supported for gpt-6-luna in /v1/chat/completions. " +
+            "To use function tools, use /v1/responses or set reasoning_effort to 'none'."
+        ),
+        { status: 400 }
+      );
+      const refusals = [capRejection, toolsRejection];
+      if (first === "tools") refusals.reverse();
+      mockCreate
+        .mockRejectedValueOnce(refusals[0])
+        .mockRejectedValueOnce(refusals[1])
+        .mockImplementation(async () => reply());
+
+      const answer = await engine.chat({ message: "x", userId: "user-1" });
+      await engine.chat({ message: "y", userId: "user-1" });
+
+      expect(answer.response).toBe("hi");
+      expect(mockCreate).toHaveBeenCalledTimes(4);
+      for (const [body] of mockCreate.mock.calls.slice(2)) {
+        expect(body).toMatchObject({ reasoning_effort: "none", max_completion_tokens: 8192 });
+        expect(body.tools.length).toBeGreaterThan(0);
+      }
+    });
+
     it("surfaces an unrelated 400 instead of retrying", async () => {
       config.reasoningEffort = "low";
       const unrelated = Object.assign(new Error("400 model not found"), { status: 400 });

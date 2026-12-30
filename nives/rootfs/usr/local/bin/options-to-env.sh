@@ -115,8 +115,18 @@ else
             echo "[init] No model set — defaulting to anthropic/claude-haiku-5.5"
             ;;
         openai)
-            write_env "LLM_MODEL" "gpt-5-mini"
-            echo "[init] No model set — defaulting to gpt-5-mini"
+            # gpt-5-mini, the default up to 2.15.1, ended on 2026-12-11. OpenAI
+            # names gpt-6.1-terra as its successor, but its page says that tools
+            # need the Responses API, which Nives does not speak. gpt-6-luna
+            # takes them on Chat Completions with thinking off, so say that
+            # unless the user chose a value. The server would find out by itself,
+            # at the cost of one refused request. With a Base URL it is left to
+            # find out: that may be a local server whose model does think.
+            write_env "LLM_MODEL" "gpt-6-luna"
+            if [ -z "$LLM_BASE_URL" ]; then
+                REASONING_EFFORT="${REASONING_EFFORT:-none}"
+            fi
+            echo "[init] No model set — defaulting to gpt-6-luna"
             ;;
         mistral)
             write_env "LLM_MODEL" "mistral-small-latest"
