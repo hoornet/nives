@@ -92,7 +92,7 @@ async function notInUseResult(
 ): Promise<Record<string, unknown> | null> {
   if (!ctx.conversationId) return null;
   const conversationId = gateOf(ctx.conversationId, userId);
-  const text = hidden.find((old) => factKey(old) === factKey(query));
+  const text = hidden.find((old) => names(query, old));
   if (text === undefined) return null;
   noteForgetTargets(ctx, text);
   if (!kept.some((r) => factKey(r.content) === factKey(text))) {
@@ -163,19 +163,22 @@ const NO_LONGER_STORED =
   "That memory is no longer stored; it is gone for good. The user's request is satisfied: tell them it is forgotten. Earlier replies about it were RIGHT: do NOT take them back or apologize for them. Do NOT report a failure, do NOT say you could not find it, and do NOT offer to forget any other memory instead.";
 
 const WITHHELD =
-  "An earlier version saved codes, PINs or passwords. You can't see them and can't forget them, because anyone who can talk to you could have them read out. NOTHING was deleted. Tell the user that they can be forgotten on the Nives page in Home Assistant's sidebar, where they are listed without their text. Do NOT guess what they say, do NOT claim that the one the user means is among them, and do NOT offer to forget any other memory instead.";
+  "An earlier version saved codes, PINs or passwords. You can't see them and can't forget them, because anyone who can talk to you could have them read out. NOTHING was deleted. Tell the user that they can be forgotten on the Nives page in Home Assistant's sidebar, where they are listed without their text. Do NOT guess what they say, do NOT claim that the one the user means is among them, and do NOT offer to forget any other memory instead. Only if the user asked about something else than a code, PIN or password, call forget_memory again with the exact text of that memory.";
 
 /**
- * Whether a request is about a code the model can't see. Decided by the request and the other
- * memories alone: comparing it with the codes themselves would answer a right guess differently.
+ * Whether a request names a memory by its text. A code has to match to the letter, because the
+ * answer quotes the stored text: someone who has it nearly right would be told the rest.
  */
-function isAboutCodes(query: string, others: { content: string }[], found: ResolutionResult): boolean {
-  if (others.some((f) => factKey(f.content) === factKey(query))) return false;
-  if (givesSecret(query)) return true;
-  if (!namesCode(query)) return false;
-  // "The garage has a code lock" names one too, and is what was asked for.
-  const fits = found.status === "match" ? [found.group] : found.status === "ambiguous" ? found.candidates : [];
-  return !fits.some((memory) => namesCode(memory.content));
+const names = (query: string, content: string) =>
+  givesSecret(content) ? query === content : factKey(query) === factKey(content);
+
+/**
+ * Whether a request is about a code the model can't see. Decided by the request alone, unless it
+ * is the text of a memory the model does see ("The garage has a code lock"). Comparing it with the
+ * codes themselves would answer a right guess differently.
+ */
+function isAboutCodes(query: string, others: { content: string }[]): boolean {
+  return (givesSecret(query) || namesCode(query)) && !others.some((f) => names(query, f.content));
 }
 
 const COULD_NOT_DELETE =
@@ -650,7 +653,7 @@ async function forgetMemory(input: Record<string, unknown>, ctx?: ToolContext): 
   const stored = await memory.getFacts(userId);
   // The model doesn't see a saved code or password, so nothing here may show it one either:
   // "forget the door code" would have it read out. Whoever names it by its exact text knows it.
-  const withheld = stored.filter((f) => givesSecret(f.content) && factKey(f.content) !== factKey(query));
+  const withheld = stored.filter((f) => givesSecret(f.content) && !names(query, f.content));
   const facts = stored.filter((f) => !withheld.includes(f));
   const kept = await memory.getReplaced(userId);
   const inUse = new Map(stored.map((f) => [factKey(f.content), f.content]));
@@ -674,7 +677,7 @@ async function forgetMemory(input: Record<string, unknown>, ctx?: ToolContext): 
   // memory, and if the user was asked about that one before, their yes would delete it too.
   const gone = settled.map(({ content }) => ({ id: "", content, createdAt: new Date(0) }));
   const resolution = resolveForgetQuery(query, [...facts, ...gone]);
-  if (withheld.length > 0 && isAboutCodes(query, [...facts, ...gone], resolution)) {
+  if (withheld.length > 0 && isAboutCodes(query, [...facts, ...gone])) {
     return { no_match: true, message: WITHHELD };
   }
   // One no longer in use may fit better than any that is. It has to be named exactly, in another call.

@@ -2168,10 +2168,23 @@ describe("handleToolCall forget_memory — a memory that is no longer in use", (
     expect(await using()).toEqual(["The alarm code is 4711"]);
   });
 
-  it("finds another memory that names a code", async () => {
-    await learn("The alarm code is 4711");
-    await learn("User's favourite editor is VS Code");
-    expect(await forget("User's favorite editor is VS Code", "voice")).toMatchObject({ memory_to_forget: "User's favourite editor is VS Code" });
+  it("finds another memory that names a code by its text only, and never offers it instead", async () => {
+    await learn("The front door code is 4711");
+    await learn("The front door has a code lock");
+    const result = await forget("the front door code", "voice");
+    expect(result).toMatchObject({ no_match: true, message: expect.stringContaining("Nives page") });
+    expect(JSON.stringify(result)).not.toContain("The front door has");
+    expect(await forget("the front door has a code lock", "voice")).toMatchObject({ memory_to_forget: "The front door has a code lock" });
+  });
+
+  it.each(["in use", "replaced"])("doesn't correct a password that is nearly right: %s", async (state) => {
+    const id = await learn("The Wi-Fi password is Elephant!!");
+    if (state === "replaced") await learn("Ana likes tea in the morning", [id]);
+    for (const near of ["The Wi-Fi password is elephant", "The Wi-Fi password is Elephant!", "The Wi-Fi password is Elephant"]) {
+      const result = await forget(near, "voice");
+      expect(result).toMatchObject({ no_match: true });
+      expect(JSON.stringify(result)).not.toMatch(/elephant/i);
+    }
   });
 
   it("still finds what is meant next to a saved code", async () => {
