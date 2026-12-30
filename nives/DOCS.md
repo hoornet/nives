@@ -163,7 +163,7 @@ If no API key is set for the selected provider (Ollama needs none), the add-on d
 - `gpt-6-luna` is the default when Model is left empty.
 - Some of OpenAI's newer models, such as `gpt-5.6-luna` and `gpt-6-luna`, accept Nives's tools only without thinking. Nives notices and turns thinking off for them, whatever **Thinking Effort** says.
 - `gpt-6.1-terra` may not work: OpenAI's documentation says that its tools need an interface Nives does not use.
-- OpenAI ends its older models one by one, and a model that has ended gives no replies. If yours stops answering, look it up on OpenAI's [deprecations page](https://developers.openai.com/api/docs/deprecations). `gpt-5-mini` ended on 11 December 2026; `gpt-4o`, `gpt-4o-mini` and `gpt-4.1` end on 14 January 2027.
+- OpenAI ends its older models one by one, and a model that has ended gives no replies. If yours stops answering, look it up on OpenAI's [deprecations page](https://developers.openai.com/api/docs/deprecations). `gpt-5`, `gpt-5-mini`, `gpt-5-nano` and `o3` ended on 11 December 2026; `gpt-4o`, `gpt-4o-mini`, `gpt-4.1` and `gpt-4.1-mini` end on 14 January 2027.
 
 ### Mistral notes
 
