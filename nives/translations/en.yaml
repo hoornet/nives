@@ -59,7 +59,7 @@ configuration:
         name: Model
         description: >-
           Model ID to use. Examples: anthropic/claude-haiku-5.5 (OpenRouter, the
-          default there), claude-haiku-5-5 (Anthropic), gpt-4o-mini (OpenAI),
+          default there), claude-haiku-5-5 (Anthropic), gpt-6-luna (OpenAI),
           mistral-small-latest (Mistral). Leave empty for provider default.
       base_url:
         name: API Base URL
@@ -87,7 +87,8 @@ configuration:
       How much the model thinks before it answers. Lower is faster and cheaper,
       which you notice most with voice; higher can help with harder questions.
       Leave empty to use the model's own default. A model that does not support
-      this setting simply ignores it.
+      this setting simply ignores it. Some OpenAI models, such as gpt-6-luna,
+      always answer without thinking, the only way they accept Nives's tools.
   layout_from_exposed:
     name: Room map from exposed entities
     description: >-

@@ -3,11 +3,27 @@ import {
   withReasoningEffort,
   isReasoningEffortUnsupported,
   resetReasoningEffortCache,
+  wantsNone,
 } from "./reasoning-effort.js";
 
 const rejection = Object.assign(
   new Error("400 Unrecognized request argument supplied: reasoning_effort"),
   { status: 400 }
+);
+
+// What OpenAI answers when a newer model gets tools on Chat Completions without `none`.
+const toolsNeedNone = Object.assign(
+  new Error(
+    "400 Function tools with reasoning_effort are not supported for gpt-6-luna in /v1/chat/completions. " +
+      "To use function tools, use /v1/responses or set reasoning_effort to 'none'."
+  ),
+  { status: 400 }
+);
+
+// A value the model doesn't know. The message need not name the parameter; `param` does.
+const noMinimal = Object.assign(
+  new Error("400 Unsupported value: 'minimal' is not supported with the 'gpt-6-luna' model."),
+  { status: 400, param: "reasoning_effort", code: "unsupported_value" }
 );
 
 describe("withReasoningEffort", () => {
@@ -101,6 +117,75 @@ describe("withReasoningEffort", () => {
     expect(elsewhere.mock.calls).toEqual([[{ reasoning_effort: "high" }]]);
   });
 
+  it.each([undefined, "low", "high"] as const)(
+    "sends none to a model that takes tools only that way, and remembers (configured: %s)",
+    async (effort) => {
+      const send = vi.fn().mockRejectedValueOnce(toolsNeedNone).mockResolvedValue("ok");
+      const first = effort ? { reasoning_effort: effort } : {};
+
+      expect(await withReasoningEffort("gpt-6-luna", effort, send)).toBe("ok");
+      expect(send.mock.calls).toEqual([[first], [{ reasoning_effort: "none" }]]);
+
+      await withReasoningEffort("gpt-6-luna", effort, send);
+      expect(send.mock.calls[2]).toEqual([{ reasoning_effort: "none" }]);
+
+      // Another model starts from the configured value again.
+      const other = vi.fn().mockResolvedValue("ok");
+      await withReasoningEffort("gpt-5.4-mini", effort, other);
+      expect(other.mock.calls).toEqual([[first]]);
+    }
+  );
+
+  // OpenAI's GPT-6 models have no "minimal", and without a value they refuse the tools.
+  it("ends at none when the configured value is refused first", async () => {
+    const send = vi
+      .fn()
+      .mockRejectedValueOnce(noMinimal)
+      .mockRejectedValueOnce(toolsNeedNone)
+      .mockResolvedValue("ok");
+
+    expect(await withReasoningEffort("gpt-6-luna", "minimal", send)).toBe("ok");
+    expect(send.mock.calls).toEqual([
+      [{ reasoning_effort: "minimal" }],
+      [{}],
+      [{ reasoning_effort: "none" }],
+    ]);
+
+    await withReasoningEffort("gpt-6-luna", "minimal", send);
+    expect(send.mock.calls.slice(3)).toEqual([[{ reasoning_effort: "none" }]]);
+  });
+
+  // Fact extraction sends no tools, so it can only learn half of it.
+  it("still finds none after a request without tools has dropped the value", async () => {
+    const extraction = vi.fn().mockRejectedValueOnce(noMinimal).mockResolvedValue("ok");
+    await withReasoningEffort("gpt-6-luna", "minimal", extraction);
+
+    const chat = vi.fn().mockRejectedValueOnce(toolsNeedNone).mockResolvedValue("ok");
+    expect(await withReasoningEffort("gpt-6-luna", "minimal", chat)).toBe("ok");
+    expect(chat.mock.calls).toEqual([[{}], [{ reasoning_effort: "none" }]]);
+  });
+
+  it.each([
+    [undefined, [{}, { reasoning_effort: "none" }]],
+    ["low", [{ reasoning_effort: "low" }, { reasoning_effort: "none" }, {}]],
+    ["none", [{ reasoning_effort: "none" }, {}]],
+  ] as const)(
+    "tries each way once and gives up when a model takes none of them (configured: %s)",
+    async (effort, sent) => {
+      const send = vi.fn().mockRejectedValue(toolsNeedNone);
+
+      await expect(withReasoningEffort("m", effort, send)).rejects.toBe(toolsNeedNone);
+      expect(send.mock.calls).toEqual(sent.map((param) => [param]));
+    }
+  );
+
+  it("passes any error on when no effort is configured", async () => {
+    const send = vi.fn().mockRejectedValue(rejection);
+
+    await expect(withReasoningEffort("m", undefined, send)).rejects.toBe(rejection);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
   it("does not swallow an unrelated 400", async () => {
     const unrelated = Object.assign(new Error("400 Invalid schema for function"), { status: 400 });
     const send = vi.fn().mockRejectedValue(unrelated);
@@ -120,6 +205,28 @@ describe("withReasoningEffort", () => {
 
     await expect(withReasoningEffort("m", "low", send)).rejects.toBe(serverError);
     expect(send).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("wantsNone", () => {
+  it("recognises OpenAI's answer, in the older wording too", () => {
+    expect(wantsNone(toolsNeedNone)).toBe(true);
+    expect(
+      wantsNone({
+        status: 400,
+        message:
+          "400 Function tools with reasoning_effort are not supported for gpt-5.4 in /v1/chat/completions. " +
+          "Please use /v1/responses instead.",
+      })
+    ).toBe(true);
+  });
+
+  it("ignores everything else", () => {
+    expect(wantsNone(rejection)).toBe(false);
+    expect(wantsNone({ status: 500, message: toolsNeedNone.message })).toBe(false);
+    expect(wantsNone({ status: 400 })).toBe(false);
+    expect(wantsNone(null)).toBe(false);
+    expect(wantsNone("set reasoning_effort to 'none'")).toBe(false);
   });
 });
 

@@ -136,7 +136,7 @@ Going deep on local or Ollama setups? The open-source [home-mind](https://github
 2. In the add-on Configuration tab:
    - Set **Provider** to your chosen provider
    - Paste your **API Key**
-   - Set a **Model** — optional for Anthropic, OpenAI, OpenRouter and Mistral (each has a sensible default; on OpenRouter it is Claude Haiku 5.5); **required for Ollama**, where you must enter the model you pulled (e.g. `qwen3:8b`)
+   - Set a **Model** — optional for Anthropic, OpenAI, OpenRouter and Mistral (each has a sensible default: Claude Haiku 5.5 on Anthropic and OpenRouter, GPT-6 Luna on OpenAI, Mistral Small on Mistral); **required for Ollama**, where you must enter the model you pulled (e.g. `qwen3:8b`)
 3. Save and start the add-on
 
 If no API key is set for the selected provider (Ollama needs none), the add-on does not start the assistant. Instead Home Assistant shows a notification, **Nives needs an API key**, saying where to get one and where to enter it. Save a key and restart the add-on, and the notification goes away.
@@ -157,6 +157,13 @@ If no API key is set for the selected provider (Ollama needs none), the add-on d
 - **OpenRouter** — Access to many models via a single key (recommended for BYOK)
 - **Mistral AI** — Mistral models (direct API, key from console.mistral.ai)
 - **Ollama** — Local models running on your network
+
+### OpenAI notes
+
+- `gpt-6-luna` is the default when Model is left empty.
+- Some of OpenAI's newer models, such as `gpt-5.6-luna` and `gpt-6-luna`, accept Nives's tools only without thinking. Nives notices and turns thinking off for them, whatever **Thinking Effort** says.
+- `gpt-6.1-terra` may not work: OpenAI's documentation says that its tools need an interface Nives does not use.
+- OpenAI ends its older models one by one, and a model that has ended gives no replies. If yours stops answering, look it up on OpenAI's [deprecations page](https://developers.openai.com/api/docs/deprecations). `gpt-5`, `gpt-5-mini`, `gpt-5-nano` and `o3` ended on 11 December 2026; `gpt-4o`, `gpt-4o-mini`, `gpt-4.1` and `gpt-4.1-mini` end on 14 January 2027.
 
 ### Mistral notes
 
